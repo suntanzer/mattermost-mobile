@@ -5,12 +5,13 @@
 
 import RNUtils from '@mattermost/rnutils';
 import merge from 'deepmerge';
-import {Appearance, DeviceEventEmitter, Platform, Alert, type EmitterSubscription, StatusBar} from 'react-native';
+import {Appearance, DeviceEventEmitter, Dimensions, Platform, Alert, type EmitterSubscription, StatusBar} from 'react-native';
 import {type ComponentDidDisappearEvent, type ComponentWillAppearEvent, type ImageResource, type LayoutOrientation, Navigation, type Options, OptionsModalPresentationStyle, type OptionsTopBarButton, type ScreenPoppedEvent, type EventSubscription} from 'react-native-navigation';
 import tinyColor from 'tinycolor2';
 
 import CompassIcon from '@components/compass_icon';
 import {Events, Screens, Launch} from '@constants';
+import {CONVERSATION_SLIDE_MS} from '@constants/navigation';
 import {NOT_READY} from '@constants/screens';
 import {getDefaultThemeByAppearance} from '@context/theme';
 import EphemeralStore from '@store/ephemeral_store';
@@ -19,6 +20,7 @@ import {isTablet} from '@utils/helpers';
 import {dismissKeyboard} from '@utils/keyboard';
 import {logError} from '@utils/log';
 import {appearanceControlledScreens, mergeNavigationOptions} from '@utils/navigation';
+import {markConversationOpen} from '@utils/perf_diag';
 import {changeOpacity, setNavigatorStyles} from '@utils/theme';
 
 import type {BottomSheetFooterProps} from '@gorhom/bottom-sheet';
@@ -543,6 +545,22 @@ export function resetToTeams() {
     });
 }
 
+export function conversationSlideAnimations(width: number) {
+    const slide = (from: number, to: number) => ({
+        translationX: {from, to, duration: CONVERSATION_SLIDE_MS, interpolation: {type: 'decelerate' as const, factor: 1.5}},
+    });
+    const behind = -Math.round(width * 0.25);
+    return {
+        push: {
+            waitForRender: false,
+            content: {enter: slide(width, 0), exit: slide(0, behind)},
+        },
+        pop: {
+            content: {enter: slide(behind, 0), exit: slide(0, width)},
+        },
+    };
+}
+
 export function goToScreen(name: AvailableScreens, title: string, passProps = {}, options: Options = {}) {
     if (!isScreenRegistered(name)) {
         return '';
@@ -589,11 +607,24 @@ export function goToScreen(name: AvailableScreens, title: string, passProps = {}
         },
     };
 
+    const isReactThreadBar = name === Screens.THREAD && !isTablet();
+    if (Platform.OS === 'android' && (name === Screens.CHANNEL || name === Screens.GLOBAL_THREADS || isReactThreadBar)) {
+        // React owns these bars. Keep the hidden native toolbar out of layout.
+        // Slide in from the right immediately: the tap gets feedback in the first
+        // frame and the native animation covers the time the first rows render.
+        defaultOptions.topBar = {...defaultOptions.topBar, visible: false, animate: false, height: 0};
+        defaultOptions.animations = conversationSlideAnimations(Dimensions.get('window').width);
+    }
+
     DeviceEventEmitter.emit(Events.TAB_BAR_VISIBLE, false);
 
     if (NavigationStore.getScreensInStack().includes(name)) {
         Navigation.updateProps(name, passProps);
         return Navigation.popTo(name, merge(defaultOptions, options));
+    }
+
+    if (name === Screens.CHANNEL || name === Screens.THREAD) {
+        markConversationOpen(name === Screens.CHANNEL ? 'channel' : 'thread', 'push');
     }
 
     return Navigation.push(componentId, {

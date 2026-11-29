@@ -2,49 +2,44 @@
 // See LICENSE.txt for license information.
 
 import React from 'react';
-import {Platform, Text, View} from 'react-native';
+import {Text, View} from 'react-native';
 
 import {useTheme} from '@context/theme';
-import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
+import {makeStyleSheetFromTheme} from '@utils/theme';
 import {typography} from '@utils/typography';
+
+import ThreadStatusLine from './thread_status_line';
 
 type Props = {
     topic: string;
-    channelName: string;
+    channelId: string;
+    rootId: string;
 };
 
 const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
     container: {
         flex: 1,
-        ...Platform.select({
-            android: {marginRight: 16},
-        }),
     },
     topicText: {
         color: theme.sidebarHeaderTextColor,
+        textAlign: 'center' as const,
         ...typography('Heading', 200),
     },
     row2: {
         flexDirection: 'row' as const,
-        justifyContent: 'flex-end' as const,
+        justifyContent: 'center' as const,
         alignItems: 'center' as const,
         marginTop: 2,
+        height: 24,
     },
-    channelBadge: {
-        backgroundColor: changeOpacity(theme.sidebarHeaderTextColor, 0.16),
-        borderRadius: 4,
-    },
-    channelNameText: {
-        color: changeOpacity(theme.sidebarHeaderTextColor, 0.72),
-        ...typography('Body', 25, 'SemiBold'),
-        letterSpacing: 0.1,
-        textTransform: 'uppercase' as const,
-        marginHorizontal: 6,
-        marginVertical: 2,
+    typing: {
+        flex: 1,
+        minWidth: 0,
+        overflow: 'hidden' as const,
     },
 }));
 
-function ThreadTopicTitle({topic, channelName}: Props) {
+function ThreadTopicTitle({topic, channelId, rootId}: Props) {
     const theme = useTheme();
     const styles = getStyleSheet(theme);
 
@@ -57,18 +52,21 @@ function ThreadTopicTitle({topic, channelName}: Props) {
             >
                 {topic}
             </Text>
-            {Boolean(channelName) && (
-                <View style={styles.row2}>
-                    <View style={styles.channelBadge}>
-                        <Text
-                            numberOfLines={1}
-                            style={styles.channelNameText}
-                        >
-                            {channelName}
-                        </Text>
-                    </View>
+            <View
+                style={styles.row2}
+                testID='thread.title.status_row'
+            >
+                <View
+                    style={styles.typing}
+                    testID='thread.title.typing'
+                >
+                    <ThreadStatusLine
+                        key={`${channelId}:${rootId}`}
+                        channelId={channelId}
+                        rootId={rootId}
+                    />
                 </View>
-            )}
+            </View>
         </View>
     );
 }

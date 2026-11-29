@@ -52,7 +52,7 @@ type HeaderProps = {
   isWebHook: boolean;
   location: AvailableScreens;
   post: PostModel;
-  rootPostAuthor?: UserModel;
+  rootPostAuthor?: UserModel | null;
   showPostPriority: boolean;
   shouldRenderReplyButton?: boolean;
   teammateNameDisplay: string;
@@ -126,14 +126,12 @@ const Header = ({
         teammateNameDisplay,
         enablePostUsernameOverride,
     );
-    const rootAuthorDisplayName = rootPostAuthor
-        ? displayUsername(
-            rootPostAuthor,
-            currentUser?.locale,
-            teammateNameDisplay,
-            true,
-        )
-        : undefined;
+    const rootAuthorDisplayName = rootPostAuthor? displayUsername(
+        rootPostAuthor,
+        currentUser?.locale,
+        teammateNameDisplay,
+        true,
+    ): undefined;
     const customStatus = getUserCustomStatus(author);
     const showCustomStatusEmoji =
     Boolean(

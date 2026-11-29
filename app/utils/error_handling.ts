@@ -1,10 +1,12 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+import Emm from '@mattermost/react-native-emm';
 import {defineMessages} from 'react-intl';
 import {Alert} from 'react-native';
 import {setJSExceptionHandler} from 'react-native-exception-handler';
 
+import {isDatabaseCorruptionError} from '@database/manager/corruption';
 import {DEFAULT_LOCALE, getTranslations} from '@i18n';
 import {dismissAllModals, dismissAllOverlays} from '@screens/navigation';
 import {isBetaApp} from '@utils/general';
@@ -28,6 +30,14 @@ const messages = defineMessages({
     button: {
         id: 'mobile.error_handler.button',
         defaultMessage: 'Relaunch',
+    },
+    corruptDescription: {
+        id: 'mobile.error_handler.database_corrupt.description',
+        defaultMessage: '\nThe local message cache is damaged. The app will close; open it again and it rebuilds the cache from the server (needs a network connection). You stay signed in.\n',
+    },
+    corruptButton: {
+        id: 'mobile.error_handler.database_corrupt.button',
+        defaultMessage: 'Close app',
     },
 });
 
@@ -58,15 +68,29 @@ class JavascriptAndNativeErrorHandlerSingleton {
             captureJSException(e, isFatal);
         }
 
+        const corrupt = isDatabaseCorruptionError(e);
+        if (corrupt) {
+            // Required lazily: the database manager pulls in most of the app.
+            require('@database/manager').default.markServerDatabasesCorrupt().catch((error: unknown) => {
+                logWarning('Unable to mark corrupt database', error);
+            });
+        }
+
         if (isFatal && e instanceof Error) {
             const translations = getTranslations(DEFAULT_LOCALE);
+            const description = corrupt ? messages.corruptDescription : messages.description;
+            const button = corrupt ? messages.corruptButton : messages.button;
 
             Alert.alert(
                 translations[messages.title.id],
-                translations[messages.description.id] + `\n\n${e.message}\n\n${e.stack}`,
+                (translations[description.id] ?? description.defaultMessage) + `\n\n${e.message}\n\n${e.stack}`,
                 [{
-                    text: translations[messages.button.id],
+                    text: translations[button.id] ?? button.defaultMessage,
                     onPress: async () => {
+                        if (corrupt) {
+                            Emm.exitApp();
+                            return;
+                        }
                         await dismissAllModals();
                         await dismissAllOverlays();
                     },

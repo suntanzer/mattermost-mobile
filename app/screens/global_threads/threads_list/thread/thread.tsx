@@ -22,6 +22,7 @@ import {bottomSheetModalOptions, showModal, showModalOverCurrentContext} from '@
 import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
 import {typography} from '@utils/typography';
 
+import type {LastReply} from './last_reply';
 import type ChannelModel from '@typings/database/models/servers/channel';
 import type PostModel from '@typings/database/models/servers/post';
 import type ThreadModel from '@typings/database/models/servers/thread';
@@ -37,7 +38,7 @@ type Props = {
     testID: string;
     thread: ThreadModel;
     isChannelAutotranslated: boolean;
-    lastReplyPost?: PostModel;
+    lastReply?: LastReply;
     lastReplyAuthor?: UserModel;
 };
 
@@ -208,7 +209,7 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => {
     };
 });
 
-const Thread = ({author, channel, location, post, teammateNameDisplay, testID, thread, isChannelAutotranslated, lastReplyPost, lastReplyAuthor}: Props) => {
+const Thread = ({author, channel, location, post, teammateNameDisplay, testID, thread, isChannelAutotranslated, lastReply, lastReplyAuthor}: Props) => {
     const intl = useIntl();
     const isTablet = useIsTablet();
     const theme = useTheme();
@@ -236,6 +237,10 @@ const Thread = ({author, channel, location, post, teammateNameDisplay, testID, t
     }, [serverUrl, channel?.id]);
 
     const showThreadOptions = useCallback(() => {
+        // Thread actions need a stored thread record; card lists may pass a stand-in.
+        if (typeof (thread as {observe?: unknown}).observe !== 'function') {
+            return;
+        }
         const passProps = {thread};
         const title = isTablet ? intl.formatMessage({id: 'thread.options.title', defaultMessage: 'Thread Actions'}) : '';
 
@@ -281,7 +286,7 @@ const Thread = ({author, channel, location, post, teammateNameDisplay, testID, t
     const topicDisplay = topic || original.substring(0, 80) || '(no message)';
 
     // --- Content for lines 2-3: prefer last reply, fallback to root post original ---
-    const replyMessage = lastReplyPost?.message;
+    const replyMessage = lastReply?.message;
     const contentMessage = replyMessage || original;
     const contentAuthor = replyMessage ? lastReplyAuthor : author;
 

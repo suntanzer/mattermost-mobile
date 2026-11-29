@@ -4,11 +4,12 @@
 import {withDatabase, withObservables} from '@nozbe/watermelondb/react';
 import React from 'react';
 import {of as of$} from 'rxjs';
-import {switchMap} from 'rxjs/operators';
+import {map, switchMap} from 'rxjs/operators';
 
 import {observeIsChannelAutotranslated} from '@queries/servers/channel';
 import {queryAllCustomEmojis} from '@queries/servers/custom_emoji';
-import {observeSavedPostsByIds, observeIsPostAcknowledgementsEnabled} from '@queries/servers/post';
+import {observeIsPostAcknowledgementsEnabled} from '@queries/servers/post';
+import {querySavedPostsPreferences} from '@queries/servers/preference';
 import {observeConfigBooleanValue} from '@queries/servers/system';
 import {observeCurrentUser} from '@queries/servers/user';
 import {mapCustomEmojiNames} from '@utils/emoji/helpers';
@@ -17,7 +18,6 @@ import {getTimezone} from '@utils/user';
 import PostList from './post_list';
 
 import type {WithDatabaseArgs} from '@typings/database/database';
-import type PostModel from '@typings/database/models/servers/post';
 
 type OwnProps = {
     channelId: string;
@@ -39,10 +39,16 @@ const enhancedWithoutPosts = withObservables(['channelId'], ({database, channelI
     };
 });
 
-const enhanced = withObservables(['posts'], ({database, posts}: {posts: PostModel[]} & WithDatabaseArgs) => {
-    const postIds = posts.map((p) => p.id);
+// Keep this subscription independent of the posts array. withObservables renders
+// no updates while resubscribing, delaying background sync, pagination and new
+// messages behind an unrelated saved-preference query. Saved IDs are server scoped.
+const toSavedIds = (preferences: Array<{name: string}>) => new Set(preferences.map((preference) => preference.name));
+
+const enhanced = withObservables([], ({database}: WithDatabaseArgs) => {
     return {
-        savedPostIds: observeSavedPostsByIds(database, postIds),
+        savedPostIds: querySavedPostsPreferences(database).observeWithColumns(['name']).pipe(
+            map(toSavedIds),
+        ),
     };
 });
 

@@ -4,8 +4,9 @@
 import {act} from '@testing-library/react-hooks';
 import {fireEvent} from '@testing-library/react-native';
 import React from 'react';
+import {DeviceEventEmitter} from 'react-native';
 
-import {License, Screens} from '@constants';
+import {Events, License, Screens} from '@constants';
 import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import {PostPriorityType} from '@constants/post';
 import NetworkManager from '@managers/network_manager';
@@ -86,6 +87,22 @@ describe('DraftInput', () => {
     });
 
     describe('Rendering', () => {
+        it('keeps thread typing out of the composer while channel typing remains', () => {
+            const event = {channelId: 'channelId', rootId: 'root', userId: 'other', username: 'Alex', now: 1};
+            const {queryByText, rerender} = renderWithEverything(
+                <DraftInput
+                    {...baseProps}
+                    rootId='root'
+                    location={Screens.THREAD}
+                />, {database},
+            );
+            act(() => DeviceEventEmitter.emit(Events.USER_TYPING, event));
+            expect(queryByText('Alex is typing...')).toBeNull();
+            rerender(<DraftInput {...baseProps}/>);
+            act(() => DeviceEventEmitter.emit(Events.USER_TYPING, {...event, rootId: ''}));
+            expect(queryByText('Alex is typing...')).toBeTruthy();
+        });
+
         it('renders all required components', async () => {
             const {getByTestId, queryByTestId} = renderWithEverything(<DraftInput {...baseProps}/>, {database});
 

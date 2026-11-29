@@ -9,6 +9,7 @@ import {Database as DatabaseConstants, Preferences, Screens} from '@constants';
 import {getPreferenceValue} from '@helpers/api/preference';
 import {selectDefaultTeam} from '@helpers/api/team';
 import {DEFAULT_LOCALE} from '@i18n';
+import {recordCacheEvent} from '@utils/perf_diag';
 
 import {prepareDeleteCategory} from './categories';
 import {prepareDeleteChannel, getDefaultChannelForTeam, observeMyChannelMentionCount, observeMyChannelUnreads} from './channel';
@@ -237,6 +238,7 @@ export async function deleteMyTeams(operator: ServerDataOperator, myTeams: MyTea
 export const prepareDeleteTeam = async (serverUrl: string, team: TeamModel): Promise<Model[]> => {
     try {
         const preparedModels: Model[] = [team.prepareDestroyPermanently()];
+        recordCacheEvent('team_deleted', {id: team.id});
 
         const relations: Array<Relation<Model>> = [team.myTeam, team.teamChannelHistory];
         await Promise.all(relations.map(async (relation) => {

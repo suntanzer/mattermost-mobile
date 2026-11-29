@@ -6,8 +6,9 @@ import {Database, Model, Q} from '@nozbe/watermelondb';
 import {Preferences} from '@constants';
 import {MM_TABLES} from '@constants/database';
 import {getPreferenceValue} from '@helpers/api/preference';
+import {processIsCRTEnabled} from '@utils/thread';
 
-import {getCurrentTeamId} from './system';
+import {getConfig, getCurrentTeamId} from './system';
 import {getIsCRTEnabled} from './thread';
 
 import type ServerDataOperator from '@database/operator/server_data_operator';
@@ -82,15 +83,20 @@ export const differsFromLocalNameFormat = async (database: Database, preferences
     return true;
 };
 
-export async function getHasCRTChanged(database: Database, preferences: PreferenceType[]): Promise<boolean> {
-    const oldCRT = await getIsCRTEnabled(database);
+// Compares the effective CRT state before and after the new preference, both
+// including the server config. Comparing the effective state with the raw
+// preference value made "always_on" + preference "off" look like a toggle on
+// every reconnect, and a toggle wipes all posts and threads (truncateCrtRelatedTables).
+export async function getHasCRTChanged(database: Database, preferences: PreferenceType[], config?: Partial<ClientConfig>): Promise<boolean> {
     const newCRTPref = preferences.filter((p) => p.name === Preferences.COLLAPSED_REPLY_THREADS)?.[0];
 
     if (!newCRTPref) {
         return false;
     }
 
-    const newCRT = newCRTPref.value === 'on';
+    const oldCRT = await getIsCRTEnabled(database);
+    const cfg = config ?? await getConfig(database);
+    const newCRT = processIsCRTEnabled([newCRTPref], cfg?.CollapsedThreads, cfg?.FeatureFlagCollapsedThreads, cfg?.Version);
 
     return oldCRT !== newCRT;
 }

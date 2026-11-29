@@ -1,33 +1,31 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import React, {useCallback, useEffect, useMemo, useRef} from 'react';
-import {defineMessage, useIntl} from 'react-intl';
-import {FlatList, Keyboard, StyleSheet, View} from 'react-native';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {defineMessage} from 'react-intl';
+import {FlatList, StyleSheet, View} from 'react-native';
 import {type Edge, SafeAreaView} from 'react-native-safe-area-context';
 
 import {setGlobalThreadsTab} from '@actions/local/systems';
-import NavigationHeader from '@components/navigation_header';
-import OtherMentionsBadge from '@components/other_mentions_badge';
-import RoundedHeaderContext from '@components/rounded_header_context';
 import {Screens} from '@constants';
 import {useServerUrl} from '@context/server';
-import useAndroidHardwareBackHandler from '@hooks/android_back_handler';
-import {useIsTablet} from '@hooks/device';
 import {useDefaultHeaderHeight} from '@hooks/header';
 import {useTeamSwitch} from '@hooks/team_switch';
 import useTabs, {type TabDefinition} from '@hooks/use_tabs';
 import SecurityManager from '@managers/security_manager';
-import {popTopScreen} from '@screens/navigation';
+import {getActiveTopic, setActiveTopic, subscribeActiveTopic} from '@utils/topics';
 
+import GlobalThreadsNavigationHeader from './navigation_header';
 import ThreadsList from './threads_list';
 import Header from './threads_list/header';
+import TopicMode from './topic_mode';
 
 import type ThreadModel from '@typings/database/models/servers/thread';
 import type {AvailableScreens} from '@typings/screens/navigation';
 
 type Props = {
     componentId?: AvailableScreens;
+    showHeader?: boolean;
     globalThreadsTab: GlobalThreadsTab;
     hasUnreads: boolean;
     teamId: string;
@@ -43,11 +41,9 @@ const styles = StyleSheet.create({
 
 const testID = 'global_threads.threads_list';
 
-const GlobalThreads = ({componentId, globalThreadsTab, hasUnreads, teamId}: Props) => {
+const GlobalThreads = ({componentId, globalThreadsTab, hasUnreads, teamId, showHeader = true}: Props) => {
     const serverUrl = useServerUrl();
-    const intl = useIntl();
     const switchingTeam = useTeamSwitch();
-    const isTablet = useIsTablet();
 
     const flatListRef = useRef<FlatList<ThreadModel>>(null);
 
@@ -76,20 +72,19 @@ const GlobalThreads = ({componentId, globalThreadsTab, hasUnreads, teamId}: Prop
     }, []);
 
     const [tab, tabsProps] = useTabs<GlobalThreadsTab>(globalThreadsTab, tabs, tabOnChange, 'global_threads.threads_list.header');
+
+    // Topic mode: a topic chosen in the channel list's 主题 section; cleared when leaving the screen.
+    const [activeTopic, setActive] = useState(getActiveTopic());
+    useEffect(() => subscribeActiveTopic(() => setActive(getActiveTopic())), []);
+    useEffect(() => () => setActiveTopic(null), []);
+    const topic = activeTopic?.serverUrl === serverUrl ? activeTopic : null;
+
     const mounted = useRef(false);
 
     const containerStyle = useMemo(() => {
         const marginTop = defaultHeight;
         return {flex: 1, marginTop};
     }, [defaultHeight]);
-
-    const headerLeftComponent = useMemo(() => {
-        if (isTablet) {
-            return undefined;
-        }
-
-        return (<OtherMentionsBadge channelId={Screens.GLOBAL_THREADS}/>);
-    }, [isTablet]);
 
     useEffect(() => {
         mounted.current = true;
@@ -99,17 +94,6 @@ const GlobalThreads = ({componentId, globalThreadsTab, hasUnreads, teamId}: Prop
         };
     }, [serverUrl, tab]);
 
-    const contextStyle = useMemo(() => ({
-        top: defaultHeight,
-    }), [defaultHeight]);
-
-    const onBackPress = useCallback(() => {
-        Keyboard.dismiss();
-        popTopScreen(componentId);
-    }, [componentId]);
-
-    useAndroidHardwareBackHandler(componentId, onBackPress);
-
     return (
         <SafeAreaView
             edges={edges}
@@ -118,22 +102,17 @@ const GlobalThreads = ({componentId, globalThreadsTab, hasUnreads, teamId}: Prop
             testID='global_threads.screen'
             nativeID={SecurityManager.getShieldScreenId(componentId || Screens.GLOBAL_THREADS)}
         >
-            <NavigationHeader
-                showBackButton={!isTablet}
-                isLargeTitle={false}
-                onBackPress={onBackPress}
-                title={
-                    intl.formatMessage({
-                        id: 'threads',
-                        defaultMessage: 'Threads',
-                    })
-                }
-                leftComponent={headerLeftComponent}
-            />
-            <View style={contextStyle}>
-                <RoundedHeaderContext/>
+            {showHeader && <GlobalThreadsNavigationHeader componentId={componentId}/>}
+            {!switchingTeam && topic &&
+            <View style={containerStyle}>
+                <TopicMode
+                    serverUrl={serverUrl}
+                    top={topic.top}
+                    sub={topic.sub}
+                />
             </View>
-            {!switchingTeam &&
+            }
+            {!switchingTeam && !topic &&
             <View style={containerStyle}>
                 <Header
                     teamId={teamId}

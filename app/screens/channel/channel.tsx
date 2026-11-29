@@ -1,7 +1,7 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import React, {useCallback, useEffect, useState, useMemo} from 'react';
+import React, {useCallback, useEffect, useState, useMemo, useRef} from 'react';
 import {Platform, DeviceEventEmitter, type LayoutChangeEvent, StyleSheet} from 'react-native';
 import {KeyboardProvider} from 'react-native-keyboard-controller';
 import {type Edge, SafeAreaView, useSafeAreaInsets} from 'react-native-safe-area-context';
@@ -10,6 +10,8 @@ import {storeLastViewedChannelIdAndServer, removeLastViewedChannelIdAndServer} f
 import {fetchPostsForChannel} from '@actions/remote/post';
 import FloatingCallContainer from '@calls/components/floating_call_container';
 import FreezeScreen from '@components/freeze_screen';
+import NavigationHeader, {type NavigationHeaderProps} from '@components/navigation_header';
+import OtherMentionsBadge from '@components/other_mentions_badge';
 import {Events} from '@constants';
 import {useServerUrl} from '@context/server';
 import useAndroidHardwareBackHandler from '@hooks/android_back_handler';
@@ -21,6 +23,7 @@ import {useIsScreenVisible} from '@hooks/use_screen_visibility';
 import SecurityManager from '@managers/security_manager';
 import {popTopScreen} from '@screens/navigation';
 import EphemeralStore from '@store/ephemeral_store';
+import {markConversationOpen} from '@utils/perf_diag';
 
 import ChannelContent from './channel_content';
 import ChannelHeader from './header';
@@ -31,6 +34,7 @@ import type {AvailableScreens} from '@typings/screens/navigation';
 
 type ChannelProps = {
     channelId: string;
+    channelSummary?: {id: string; displayName: string};
     componentId?: AvailableScreens;
     showJoinCallBanner: boolean;
     isInACall: boolean;
@@ -55,6 +59,7 @@ const styles = StyleSheet.create({
 
 const Channel = ({
     channelId,
+    channelSummary,
     componentId,
     showJoinCallBanner,
     isInACall,
@@ -70,6 +75,7 @@ const Channel = ({
     includeChannelBanner,
     scheduledPostCount,
 }: ChannelProps) => {
+    markConversationOpen('channel', 'screen_render', channelId);
     useGMasDMNotice(currentUserId, channelType, dismissedGMasDMNotice, hasGMasDMFeature);
     const isTablet = useIsTablet();
     const insets = useSafeAreaInsets();
@@ -79,9 +85,18 @@ const Channel = ({
     const defaultHeight = useDefaultHeaderHeight();
     const [containerHeight, setContainerHeight] = useState(0);
     const serverUrl = useServerUrl();
-    const shouldRender = !switchingTeam && !switchingChannels && shouldRenderPosts && Boolean(channelId);
+    const shouldRender = !switchingTeam && (!isTablet || !switchingChannels) && shouldRenderPosts && Boolean(channelId);
     const isVisible = useIsScreenVisible(componentId);
     const [isEmojiSearchFocused, setIsEmojiSearchFocused] = useState(false);
+    const [resolvedHeader, setResolvedHeader] = useState<{channelId: string; props: NavigationHeaderProps}>();
+    const activeChannelId = useRef(channelId);
+    activeChannelId.current = channelId;
+    const onNavigationHeaderChange = useCallback((id: string, props: NavigationHeaderProps) => {
+        if (activeChannelId.current === id) {
+            setResolvedHeader({channelId: id, props});
+        }
+    }, []);
+    const headerLeftComponent = useMemo(() => (isTablet ? undefined : <OtherMentionsBadge channelId={channelId}/>), [isTablet, channelId]);
 
     const safeAreaViewEdges: Edge[] = useMemo(() => {
         if (isTablet) {
@@ -142,9 +157,20 @@ const Channel = ({
                 onLayout={onLayout}
                 nativeID={componentId ? SecurityManager.getShieldScreenId(componentId) : undefined}
             >
+                <NavigationHeader
+                    isLargeTitle={false}
+                    showBackButton={!isTablet || !isTabletView}
+                    onBackPress={handleBack}
+                    title={channelSummary?.id === channelId ? channelSummary.displayName : ''}
+                    subtitle=' '
+                    leftComponent={headerLeftComponent}
+                    {...(resolvedHeader?.channelId === channelId ? resolvedHeader.props : {})}
+                />
                 <ChannelHeader
+                    key={`header:${channelId}`}
                     channelId={channelId}
                     componentId={componentId}
+                    onNavigationHeaderChange={onNavigationHeaderChange}
                     callsEnabledInChannel={isCallsEnabledInChannel}
                     groupCallsAllowed={groupCallsAllowed}
                     isTabletView={isTabletView}
@@ -155,6 +181,7 @@ const Channel = ({
                     <KeyboardProvider>
                         {shouldRender && (
                             <ChannelContent
+                                key={channelId}
                                 channelId={channelId}
                                 marginTop={marginTop}
                                 scheduledPostCount={scheduledPostCount}
@@ -167,6 +194,7 @@ const Channel = ({
                 ) : (
                     shouldRender && (
                         <ChannelContent
+                            key={channelId}
                             channelId={channelId}
                             marginTop={marginTop}
                             scheduledPostCount={scheduledPostCount}

@@ -14,6 +14,7 @@ import {typography} from '@utils/typography';
 type Props = {
     channelId: string;
     rootId: string;
+    placement?: 'draft' | 'header';
 }
 
 const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => {
@@ -23,12 +24,17 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => {
             paddingHorizontal: 10,
             ...typography('Body', 75),
         },
+        headerTyping: {
+            color: changeOpacity(theme.sidebarHeaderTextColor, 0.72),
+            ...typography('Body', 25),
+        },
     };
 });
 
 function Typing({
     channelId,
     rootId,
+    placement = 'draft',
 }: Props) {
     const typing = useRef<Array<{id: string; now: number; username: string}>>([]);
     const timeoutToDisappear = useRef<NodeJS.Timeout>();
@@ -38,6 +44,7 @@ function Typing({
 
     const theme = useTheme();
     const style = getStyleSheet(theme);
+    const textStyle = placement === 'header' ? style.headerTyping : style.typing;
 
     const onUserStartTyping = useCallback((msg: any) => {
         if (channelId !== msg.channelId) {
@@ -134,7 +141,7 @@ function Typing({
                     <FormattedText
                         id='msg_typing.isTyping'
                         defaultMessage='{user} is typing...'
-                        style={style.typing}
+                        style={textStyle}
                         ellipsizeMode='tail'
                         numberOfLines={1}
                         values={{
@@ -148,7 +155,7 @@ function Typing({
                     <FormattedText
                         id='msg_typing.areTyping'
                         defaultMessage='{users} and {last} are typing...'
-                        style={style.typing}
+                        style={textStyle}
                         ellipsizeMode='tail'
                         numberOfLines={1}
                         values={{
@@ -162,6 +169,10 @@ function Typing({
     };
 
     const isVisible = typing.current.length > 0;
+
+    if (placement === 'header') {
+        return renderTyping();
+    }
 
     return (
         <StatusIndicator visible={isVisible}>

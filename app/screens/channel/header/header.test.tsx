@@ -62,6 +62,29 @@ describe('ChannelHeader', () => {
         jest.clearAllMocks();
     });
 
+    it('signals readiness only after the actual channel header can render', () => {
+        const onReady = jest.fn();
+        renderWithIntl(
+            <ChannelHeader
+                {...getBaseProps()}
+                onReady={onReady}
+            />,
+        );
+        expect(onReady).toHaveBeenCalledWith('channel-id');
+    });
+
+    it('publishes full bar props without mounting a second navigation bar', () => {
+        const onNavigationHeaderChange = jest.fn();
+        const {queryByTestId} = renderWithIntl(
+            <ChannelHeader
+                {...getBaseProps()}
+                onNavigationHeaderChange={onNavigationHeaderChange}
+            />,
+        );
+        expect(queryByTestId('navigation-header')).toBeNull();
+        expect(onNavigationHeaderChange).toHaveBeenCalledWith('channel-id', expect.objectContaining({title: 'Test Channel', isLargeTitle: false}));
+    });
+
     it('shows playbook button with "+" when there are no active runs', () => {
         const props = getBaseProps();
         props.hasPlaybookRuns = false;

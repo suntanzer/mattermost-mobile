@@ -1,8 +1,12 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+import {ActionType} from '@constants';
+import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import {CATEGORIES_TO_KEEP} from '@constants/preferences';
 import DatabaseManager from '@database/manager';
+import EphemeralStore from '@store/ephemeral_store';
+import TestHelper from '@test/test_helper';
 
 import {prepareEntryModels, prepareEntryModelsForDeletion, truncateCrtRelatedTables} from './entry';
 
@@ -199,6 +203,30 @@ describe('Entry Queries', () => {
             expect(promises.length).toBeGreaterThan(0);
             const results = await Promise.all(promises);
             expect(results[0].length).toBeGreaterThan(0);
+        });
+    });
+
+    describe('prepareEntryModelsForDeletion keeps the open conversation', () => {
+        const chData: MyChannelsRequest = {
+            channels: [{id: 'other', name: 'other', team_id: 'team1'}] as Channel[],
+            memberships: [{channel_id: 'other', user_id: 'user1', roles: 'channel_user'}] as ChannelMembership[],
+        };
+
+        it('does not delete the current channel even if it is missing from the fetched list', async () => {
+            await operator.handleChannel({channels: [{id: 'open', name: 'open', team_id: 'team1'}] as Channel[], prepareRecordsOnly: false});
+            await operator.handleSystem({systems: [{id: SYSTEM_IDENTIFIERS.CURRENT_CHANNEL_ID, value: 'open'}], prepareRecordsOnly: false});
+
+            const promises = await prepareEntryModelsForDeletion({serverUrl, operator, chData});
+            expect(promises).toHaveLength(0);
+        });
+
+        it('does not delete the channel of the open thread', async () => {
+            await operator.handleChannel({channels: [{id: 'thread-channel', name: 't', team_id: 'team1'}] as Channel[], prepareRecordsOnly: false});
+            await operator.handlePosts({actionType: ActionType.POSTS.RECEIVED_IN_CHANNEL, order: ['root'], posts: [TestHelper.fakePost({id: 'root', channel_id: 'thread-channel'})], prepareRecordsOnly: false});
+            jest.spyOn(EphemeralStore, 'getCurrentThreadId').mockReturnValue('root');
+
+            const promises = await prepareEntryModelsForDeletion({serverUrl, operator, chData});
+            expect(promises).toHaveLength(0);
         });
     });
 

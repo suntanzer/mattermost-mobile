@@ -6,9 +6,12 @@ import {FlatList, type ListRenderItemInfo, StyleSheet} from 'react-native';
 
 import {loadEarlierThreads, syncTeamThreads} from '@actions/remote/thread';
 import Loading from '@components/loading';
+import useConversationWarmup from '@components/post_list/use_conversation_warmup';
 import {General, Screens} from '@constants';
 import {useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
+import {useIsTablet} from '@hooks/device';
+import {useIsScreenVisible} from '@hooks/use_screen_visibility';
 
 import EmptyState from './empty_state';
 import EndOfList from './end_of_list';
@@ -53,6 +56,10 @@ const ThreadsList = ({
 }: Props) => {
     const serverUrl = useServerUrl();
     const theme = useTheme();
+    const isTablet = useIsTablet();
+    const visible = useIsScreenVisible(isTablet ? Screens.HOME : Screens.GLOBAL_THREADS);
+    const rankedThreadIds = useMemo(() => threads.map(({id}) => id), [threads]);
+    useConversationWarmup(Screens.THREAD, rankedThreadIds, visible);
 
     const hasFetchedOnce = useRef(false);
     const [isLoading, setIsLoading] = useState(false);

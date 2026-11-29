@@ -35,6 +35,7 @@ jest.mock('@hooks/utils', () => ({
 jest.mock('@utils/file', () => ({
     isImage: jest.fn().mockReturnValue(true),
     isVideo: jest.fn().mockReturnValue(false),
+    isVoiceMessageFile: jest.fn().mockReturnValue(false),
 }));
 
 jest.mock('@utils/gallery', () => ({

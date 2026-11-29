@@ -15,7 +15,7 @@ import {useTheme} from '@context/theme';
 import EphemeralStore from '@store/ephemeral_store';
 import {alertDownloadFailed, alertFailedToOpenDocument, alertOnlyPDFSupported} from '@utils/document';
 import {getFullErrorMessage, isErrorWithMessage} from '@utils/errors';
-import {fileExists, getLocalFilePathFromFile, isAudio, isGif, isImage, isPdf, isVideo} from '@utils/file';
+import {fileExists, getLocalFilePathFromFile, isAudio, isGif, isImage, isPdf, isVideo, isVoiceMessageFile} from '@utils/file';
 import {getImageSize} from '@utils/gallery';
 import {logDebug} from '@utils/log';
 import {previewPdf} from '@utils/navigation';
@@ -68,7 +68,7 @@ export const useImageAttachments = (filesInfo: FileInfo[]) => {
             const imageFile = isImage(file);
             const videoFile = isVideo(file);
             const audioFile = isAudio(file);
-            const isVoiceFile = file.name?.startsWith('voice_') && (file.extension === 'm4a' || file.name?.endsWith('.m4a'));
+            const isVoiceFile = isVoiceMessageFile(file);
 
             // Check if file is rejected by plugin - treat rejected files as non-images
             // so they display as file cards instead of broken image previews
@@ -86,6 +86,9 @@ export const useImageAttachments = (filesInfo: FileInfo[]) => {
                     uri = (isGif(file) || videoFile) ? buildFileUrl(serverUrl, file.id) : buildFilePreviewUrl(serverUrl, file.id);
                 }
                 images.push({...file, uri});
+            } else if ((audioFile || isVoiceFile) && !isRejected && (file.localPath || file.id)) {
+                // Audio renders as an inline player, which needs a playable uri.
+                nonImages.push({...file, uri: file.localPath || buildFileUrl(serverUrl, file.id!)});
             } else {
                 nonImages.push({...file});
             }

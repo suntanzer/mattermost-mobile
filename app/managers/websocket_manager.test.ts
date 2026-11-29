@@ -52,6 +52,9 @@ describe('WebsocketManager', () => {
 
         // Reset WebSocketClient mock
         mockWebSocketClient = {
+            setConnectingCallback: jest.fn((cb) => {
+                mockCallbacks.connecting = cb;
+            }),
             setFirstConnectCallback: jest.fn((cb) => {
                 mockCallbacks.firstConnect = cb;
             }),
@@ -118,6 +121,21 @@ describe('WebsocketManager', () => {
 
             await manager.invalidateClient(mockServerUrl);
             expect(manager.getClient(mockServerUrl)).toBeUndefined();
+        });
+
+        it('reports connecting while reopening a closed connection', async () => {
+            const states: WebsocketConnectedState[] = [];
+            const subscription = manager.observeWebsocketState(mockServerUrl).subscribe((state) => states.push(state));
+            mockWebSocketClient.isConnected.mockReturnValue(false);
+
+            await manager.initializeClient(mockServerUrl);
+
+            expect(states[states.length - 1]).toBe('connecting');
+            mockCallbacks.firstConnect();
+            expect(states[states.length - 1]).toBe('connected');
+            mockCallbacks.connecting();
+            expect(states[states.length - 1]).toBe('connecting');
+            subscription.unsubscribe();
         });
 
         it('should handle websocket state observations', () => {

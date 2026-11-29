@@ -8,6 +8,7 @@ import Animated from 'react-native-reanimated';
 
 import Markdown from '@components/markdown';
 import {isChannelMentions} from '@components/markdown/channel_mention/channel_mention';
+import ResolvedMarkdown from '@components/markdown/markdown';
 import {SEARCH} from '@constants/screens';
 import {useShowMoreAnimatedStyle} from '@hooks/show_more';
 import {getPostTranslatedMessage, getPostTranslation} from '@utils/post';
@@ -16,6 +17,7 @@ import {typography} from '@utils/typography';
 
 import ShowMoreButton from './show_more_button';
 
+import type {PostTextData} from './observables';
 import type PostModel from '@typings/database/models/servers/post';
 import type UserModel from '@typings/database/models/servers/user';
 import type {HighlightWithoutNotificationKey, SearchPattern} from '@typings/global/markdown';
@@ -23,6 +25,7 @@ import type {AvailableScreens} from '@typings/screens/navigation';
 
 type MessageProps = {
     currentUser?: UserModel;
+    markdownOptions?: PostTextData['markdownOptions'];
     isHighlightWithoutNotificationLicensed?: boolean;
     highlight: boolean;
     isEdited: boolean;
@@ -56,11 +59,22 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => {
         pendingPost: {
             opacity: 0.5,
         },
+        expandedContent: {
+            paddingBottom: SHOW_MORE_HEIGHT,
+        },
+        collapseControl: {
+            position: 'absolute',
+            bottom: 0,
+            left: 0,
+            right: 0,
+            height: SHOW_MORE_HEIGHT,
+        },
     };
 });
 
 const Message = ({
     currentUser,
+    markdownOptions,
     isHighlightWithoutNotificationLicensed,
     highlight,
     isEdited,
@@ -77,7 +91,9 @@ const Message = ({
     const [height, setHeight] = useState<number|undefined>();
     const dimensions = useWindowDimensions();
     const maxHeight = Math.round((dimensions.height * 0.5) + SHOW_MORE_HEIGHT);
-    const animatedStyle = useShowMoreAnimatedStyle(height, maxHeight, open);
+    const isCollapsible = (height || 0) > maxHeight;
+    const isExpanded = isCollapsible && open;
+    const animatedStyle = useShowMoreAnimatedStyle(height === undefined ? undefined : height + SHOW_MORE_HEIGHT, maxHeight, isExpanded);
     const style = getStyleSheet(theme);
     const intl = useIntl();
 
@@ -93,9 +109,7 @@ const Message = ({
 
     const onLayout = useCallback((event: LayoutChangeEvent) => {
         const h = event.nativeEvent.layout.height;
-        if (h > maxHeight) {
-            setHeight(event.nativeEvent.layout.height);
-        }
+        setHeight(h > maxHeight ? h : undefined);
     }, [maxHeight]);
     const onPress = () => setOpen(!open);
 
@@ -109,10 +123,30 @@ const Message = ({
         message = getPostTranslatedMessage(post.message, translation);
     }
 
+    const markdownProps = {
+        baseTextStyle: style.message,
+        channelId: post.channelId,
+        channelMentions,
+        imagesMetadata: post.metadata?.images,
+        isEdited,
+        isReplyPost,
+        isSearchResult: location === SEARCH,
+        layoutWidth,
+        location,
+        postId: post.id,
+        value: message,
+        mentionKeys,
+        highlightKeys,
+        searchPatterns,
+        theme,
+        isUnsafeLinksPost: Boolean(post.props?.unsafe_links && post.props.unsafe_links !== ''),
+    };
+
     return (
-        <>
+        <View>
             <Animated.View style={animatedStyle}>
                 <ScrollView
+                    contentContainerStyle={isExpanded ? style.expandedContent : undefined}
                     keyboardShouldPersistTaps={'always'}
                     scrollEnabled={false}
                     showsVerticalScrollIndicator={false}
@@ -122,36 +156,28 @@ const Message = ({
                         style={[style.messageContainer, (isReplyPost && style.reply), (isPendingOrFailed && style.pendingPost)]}
                         onLayout={onLayout}
                     >
-                        <Markdown
-                            baseTextStyle={style.message}
-                            channelId={post.channelId}
-                            channelMentions={channelMentions}
-                            imagesMetadata={post.metadata?.images}
-                            isEdited={isEdited}
-                            isReplyPost={isReplyPost}
-                            isSearchResult={location === SEARCH}
-                            layoutWidth={layoutWidth}
-                            location={location}
-                            postId={post.id}
-                            value={message}
-                            mentionKeys={mentionKeys}
-                            highlightKeys={highlightKeys}
-                            searchPatterns={searchPatterns}
-                            theme={theme}
-                            isUnsafeLinksPost={Boolean(post.props?.unsafe_links && post.props.unsafe_links !== '')}
-                        />
+                        {markdownOptions ? (
+                            <ResolvedMarkdown
+                                {...markdownProps}
+                                {...markdownOptions}
+                            />
+                        ) : (
+                            <Markdown {...markdownProps}/>
+                        )}
                     </View>
                 </ScrollView>
             </Animated.View>
-            {(height || 0) > maxHeight &&
-            <ShowMoreButton
-                highlight={highlight}
-                theme={theme}
-                showMore={!open}
-                onPress={onPress}
-            />
+            {isCollapsible &&
+            <View style={style.collapseControl}>
+                <ShowMoreButton
+                    highlight={highlight}
+                    theme={theme}
+                    showMore={!isExpanded}
+                    onPress={onPress}
+                />
+            </View>
             }
-        </>
+        </View>
     );
 };
 

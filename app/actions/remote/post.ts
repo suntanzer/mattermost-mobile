@@ -9,6 +9,7 @@ import {addPostAcknowledgement, removePost, removePostAcknowledgement, storePost
 import {addRecentReaction} from '@actions/local/reactions';
 import {createThreadFromNewPost} from '@actions/local/thread';
 import {fetchChannelStats} from '@actions/remote/channel';
+import {PER_PAGE_DEFAULT} from '@client/rest/constants';
 import {ActionType, General, Post, ServerErrors} from '@constants';
 import DatabaseManager from '@database/manager';
 import {filterPostsInOrderedArray} from '@helpers/api/post';
@@ -17,7 +18,7 @@ import NetworkManager from '@managers/network_manager';
 import {getMyChannel, prepareMissingChannelsForAllTeams, queryAllMyChannel} from '@queries/servers/channel';
 import {queryAllCustomEmojis} from '@queries/servers/custom_emoji';
 import {getFilesByIds, queryFilesForPost} from '@queries/servers/file';
-import {getPostById, getRecentPostsInChannel} from '@queries/servers/post';
+import {getLastPostInThread, getPostById, getRecentPostsInChannel, queryPostsById} from '@queries/servers/post';
 import {getCurrentUserId} from '@queries/servers/system';
 import {getIsCRTEnabled, prepareThreadsFromReceivedPosts} from '@queries/servers/thread';
 import {queryAllUsers} from '@queries/servers/user';
@@ -297,7 +298,12 @@ export async function fetchPostsForChannel(serverUrl: string, channelId: string,
         let actionType: string|undefined;
         const myChannel = await getMyChannel(database, channelId);
         const postsInChannel = await getRecentPostsInChannel(database, channelId);
-        const since = myChannel?.lastFetchedAt || postsInChannel?.[0]?.createAt || 0;
+        const isCRTEnabled = await getIsCRTEnabled(database);
+        const hasVisibleCache = postsInChannel.some((post) => !isCRTEnabled || !post.rootId);
+
+        // Retention can purge roots while leaving the membership sync timestamp
+        // (or only replies) behind. Incremental sync cannot rebuild that cache.
+        const since = hasVisibleCache ? (myChannel?.lastFetchedAt || postsInChannel[0]?.createAt || 0) : 0;
         if (since) {
             postAction = fetchPostsSince(serverUrl, channelId, since, true, groupLabel);
             actionType = ActionType.POSTS.RECEIVED_SINCE;
@@ -615,12 +621,95 @@ export const fetchPostAuthors = async (serverUrl: string, posts: Post[], fetchOn
     }
 };
 
-export async function fetchPostThread(serverUrl: string, postId: string, options?: FetchPaginatedThreadOptions, fetchOnly = false, groupLabel?: RequestGroupLabel) {
+type ThreadWritePriority = 'high' | 'low';
+type ThreadWriteQueue = {running: boolean; high: Array<() => Promise<void>>; low: Array<() => Promise<void>>};
+const threadWriteQueues = new Map<string, ThreadWriteQueue>();
+
+// Thread fetches share records (the thread chunk, the root, authors). Preparing
+// them concurrently made later batches fail ("batchRecords error fetchPostThread")
+// and silently drop the fetched replies, so their database writes run one at a
+// time per server. Network requests still run in parallel. Writes for the
+// thread being opened ('high') go ahead of background thread-list prefetches.
+function runThreadWrite<T>(serverUrl: string, priority: ThreadWritePriority, task: () => Promise<T>): Promise<T> {
+    let queue = threadWriteQueues.get(serverUrl);
+    if (!queue) {
+        queue = {running: false, high: [], low: []};
+        threadWriteQueues.set(serverUrl, queue);
+    }
+    const q = queue;
+    return new Promise<T>((resolve, reject) => {
+        q[priority].push(() => task().then(resolve, reject));
+        const drain = async () => {
+            if (q.running) {
+                return;
+            }
+            q.running = true;
+            try {
+                let next = q.high.shift() ?? q.low.shift();
+                while (next) {
+                    // eslint-disable-next-line no-await-in-loop
+                    await next();
+                    next = q.high.shift() ?? q.low.shift();
+                }
+            } finally {
+                q.running = false;
+            }
+        };
+        drain();
+    });
+}
+
+async function storeThreadPosts(serverUrl: string, posts: Post[], order: string[], groupLabel?: RequestGroupLabel, priority: ThreadWritePriority = 'high') {
+    if (!posts.length) {
+        return;
+    }
+    const {authors} = await fetchPostAuthors(serverUrl, posts, true, groupLabel);
+    await runThreadWrite(serverUrl, priority, async () => {
+        const {database, operator} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+        const isCRTEnabled = await getIsCRTEnabled(database);
+        const models: Model[] = [];
+        models.push(...await operator.handlePosts({
+            actionType: ActionType.POSTS.RECEIVED_IN_THREAD,
+            order,
+            posts,
+            prepareRecordsOnly: true,
+        }));
+        if (authors?.length) {
+            models.push(...await operator.handleUsers({users: authors, prepareRecordsOnly: true}));
+        }
+        if (isCRTEnabled) {
+            const threadModels = await prepareThreadsFromReceivedPosts(operator, posts, true);
+            if (threadModels?.length) {
+                models.push(...threadModels);
+            }
+        }
+        await operator.batchRecords(models, 'fetchPostThread');
+    });
+}
+
+const inFlightThreadFetches = new Map<string, Promise<{posts?: Post[]; error?: unknown}>>();
+
+export async function fetchPostThread(serverUrl: string, postId: string, options?: FetchPaginatedThreadOptions, fetchOnly = false, groupLabel?: RequestGroupLabel, priority: ThreadWritePriority = 'high') {
+    // Identical requests already in flight (thread entry, thread list prefetch,
+    // notification, reconnect) share one network call and one write.
+    const key = `${serverUrl}|${postId}|${JSON.stringify(options ?? {})}|${fetchOnly}`;
+    const pending = inFlightThreadFetches.get(key);
+    if (pending) {
+        return pending;
+    }
+    const request = doFetchPostThread(serverUrl, postId, options, fetchOnly, groupLabel, priority).finally(() => {
+        inFlightThreadFetches.delete(key);
+    });
+    inFlightThreadFetches.set(key, request);
+    return request;
+}
+
+async function doFetchPostThread(serverUrl: string, postId: string, options: FetchPaginatedThreadOptions | undefined, fetchOnly: boolean, groupLabel: RequestGroupLabel | undefined, priority: ThreadWritePriority) {
     try {
         setFetchingThreadState(postId, true);
         const client = NetworkManager.getClient(serverUrl);
 
-        const {database, operator} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+        const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
 
         const isCRTEnabled = await getIsCRTEnabled(database);
 
@@ -631,32 +720,8 @@ export async function fetchPostThread(serverUrl: string, postId: string, options
             ...options,
         }, groupLabel);
         const result = processPostsFetched(data);
-        let posts: Model[] = [];
         if (result.posts.length && !fetchOnly) {
-            const models: Model[] = [];
-            posts = await operator.handlePosts({
-                ...result,
-                actionType: ActionType.POSTS.RECEIVED_IN_THREAD,
-                prepareRecordsOnly: true,
-            });
-            models.push(...posts);
-
-            const {authors} = await fetchPostAuthors(serverUrl, result.posts, true, groupLabel);
-            if (authors?.length) {
-                const userModels = await operator.handleUsers({
-                    users: authors,
-                    prepareRecordsOnly: true,
-                });
-                models.push(...userModels);
-            }
-
-            if (isCRTEnabled) {
-                const threadModels = await prepareThreadsFromReceivedPosts(operator, result.posts, true);
-                if (threadModels?.length) {
-                    models.push(...threadModels);
-                }
-            }
-            await operator.batchRecords(models, 'fetchPostThread');
+            await storeThreadPosts(serverUrl, result.posts, result.order, groupLabel, priority);
         }
         setFetchingThreadState(postId, false);
         return {posts: result.posts};
@@ -664,6 +729,76 @@ export async function fetchPostThread(serverUrl: string, postId: string, options
         logDebug('error on fetchPostThread', getFullErrorMessage(error));
         forceLogoutIfNecessary(serverUrl, error);
         setFetchingThreadState(postId, false);
+        return {error};
+    }
+}
+
+export const THREAD_UPDATE_MAX_PAGES = 5;
+
+type FetchThreadUpdatesOptions = {
+    groupLabel?: RequestGroupLabel;
+
+    // Server's last reply time for the thread; when the newest stored reply is
+    // at least this recent nothing is fetched.
+    lastReplyAt?: number;
+    priority?: ThreadWritePriority;
+};
+
+// Brings a cached thread up to date by fetching only replies newer than the
+// newest stored one, page after page (bounded), and storing them in a single
+// write. Without stored replies it falls back to the regular newest page.
+export async function fetchThreadUpdates(serverUrl: string, rootId: string, {groupLabel, lastReplyAt, priority = 'high'}: FetchThreadUpdatesOptions = {}) {
+    try {
+        const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+        const newest = await getLastPostInThread(database, rootId);
+        if (!newest) {
+            return fetchPostThread(serverUrl, rootId, undefined, false, groupLabel, priority);
+        }
+        if (lastReplyAt && newest.createAt >= lastReplyAt) {
+            return {posts: [] as Post[]};
+        }
+
+        const isCRTEnabled = await getIsCRTEnabled(database);
+        const client = NetworkManager.getClient(serverUrl);
+        const collected = new Map<string, Post>();
+        let fromPost = newest.id;
+        let fromCreateAt = newest.createAt;
+        setFetchingThreadState(rootId, true);
+        try {
+            for (let page = 0; page < THREAD_UPDATE_MAX_PAGES; page++) {
+                // eslint-disable-next-line no-await-in-loop
+                const data = await client.getPostThread(rootId, {
+                    collapsedThreads: isCRTEnabled,
+                    collapsedThreadsExtended: isCRTEnabled,
+                    fromPost,
+                    fromCreateAt,
+                    direction: 'down',
+                    perPage: PER_PAGE_DEFAULT,
+                }, groupLabel);
+                const fetched = processPostsFetched(data).posts;
+                const replies = fetched.filter((p) => p.root_id === rootId);
+                for (const post of fetched) {
+                    collected.set(post.id, post);
+                }
+                if (replies.length < PER_PAGE_DEFAULT) {
+                    break;
+                }
+                const last = replies.reduce((a, b) => (b.create_at > a.create_at ? b : a));
+                fromPost = last.id;
+                fromCreateAt = last.create_at;
+            }
+            const posts = Array.from(collected.values());
+            const hasNewReplies = posts.some((p) => p.root_id === rootId);
+            if (hasNewReplies) {
+                await storeThreadPosts(serverUrl, posts, [], groupLabel, priority);
+            }
+            return {posts};
+        } finally {
+            setFetchingThreadState(rootId, false);
+        }
+    } catch (error) {
+        logDebug('error on fetchThreadUpdates', getFullErrorMessage(error));
+        forceLogoutIfNecessary(serverUrl, error);
         return {error};
     }
 }
@@ -781,6 +916,47 @@ export async function fetchMissingChannelsFromPosts(serverUrl: string, posts: Po
         };
     } catch (error) {
         logDebug('error on fetchMissingChannelsFromPosts', getFullErrorMessage(error));
+        forceLogoutIfNecessary(serverUrl, error);
+        return {error};
+    }
+}
+
+// Root posts for topic and channel card lists: fetch the ones not stored yet in
+// one request and store them with their authors and thread records.
+export async function fetchPostsByIds(serverUrl: string, postIds: string[], groupLabel?: RequestGroupLabel) {
+    try {
+        const {database, operator} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+        const existing = new Set((await queryPostsById(database, postIds).fetchIds()));
+        const missing = postIds.filter((id) => !existing.has(id));
+        if (!missing.length) {
+            return {posts: [] as Post[]};
+        }
+        const client = NetworkManager.getClient(serverUrl);
+        const posts = await client.getPostsByIds(missing, groupLabel);
+        if (!posts?.length) {
+            return {posts: [] as Post[]};
+        }
+        const models: Model[] = [];
+        const {authors} = await fetchPostAuthors(serverUrl, posts, true, groupLabel);
+        models.push(...await operator.handlePosts({
+            actionType: ActionType.POSTS.RECEIVED_NEW,
+            order: posts.map((p) => p.id),
+            posts,
+            prepareRecordsOnly: true,
+        }));
+        if (authors?.length) {
+            models.push(...await operator.handleUsers({users: authors, prepareRecordsOnly: true}));
+        }
+        if (await getIsCRTEnabled(database)) {
+            const threadModels = await prepareThreadsFromReceivedPosts(operator, posts, false);
+            if (threadModels?.length) {
+                models.push(...threadModels);
+            }
+        }
+        await operator.batchRecords(models, 'fetchPostsByIds');
+        return {posts};
+    } catch (error) {
+        logDebug('error on fetchPostsByIds', getFullErrorMessage(error));
         forceLogoutIfNecessary(serverUrl, error);
         return {error};
     }

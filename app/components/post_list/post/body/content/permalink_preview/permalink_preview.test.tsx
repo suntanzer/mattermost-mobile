@@ -5,7 +5,7 @@ import {fireEvent} from '@testing-library/react-native';
 import React from 'react';
 import {View} from 'react-native';
 
-import {showPermalink} from '@actions/remote/permalink';
+import {openPermalinkOrThread} from '@actions/remote/permalink';
 import Markdown from '@components/markdown';
 import TranslateIcon from '@components/post_list/post/header/translate_icon';
 import {Screens} from '@constants';
@@ -19,7 +19,7 @@ import type ServerDataOperator from '@database/operator/server_data_operator';
 import type {Database} from '@nozbe/watermelondb';
 
 jest.mock('@actions/remote/permalink', () => ({
-    showPermalink: jest.fn(),
+    openPermalinkOrThread: jest.fn(),
 }));
 
 jest.mock('@components/markdown', () => ({
@@ -170,22 +170,22 @@ describe('components/post_list/post/body/content/permalink_preview/PermalinkPrev
         expect(getByTestId('permalink-preview-container')).toBeTruthy();
     });
 
-    it('should call showPermalink with correct parameters when container is pressed', () => {
-        const mockShowPermalink = jest.mocked(showPermalink);
+    it('should call openPermalinkOrThread with correct parameters when container is pressed', () => {
+        const mockOpenPermalink = jest.mocked(openPermalinkOrThread);
         const {getByTestId} = renderPermalinkPreview(baseProps);
         const permalinkContainer = getByTestId('permalink-preview-container');
 
         fireEvent.press(permalinkContainer);
 
-        expect(mockShowPermalink).toHaveBeenCalledWith(
+        expect(mockOpenPermalink).toHaveBeenCalledWith(
             serverUrl,
             baseProps.embedData.team_name,
             baseProps.embedData.post_id,
         );
     });
 
-    it('should call showPermalink even when team_name is empty for DM posts', () => {
-        const mockShowPermalink = jest.mocked(showPermalink);
+    it('should call openPermalinkOrThread even when team_name is empty for DM posts', () => {
+        const mockOpenPermalink = jest.mocked(openPermalinkOrThread);
         const dmProps = {
             ...baseProps,
             embedData: {
@@ -200,7 +200,7 @@ describe('components/post_list/post/body/content/permalink_preview/PermalinkPrev
 
         fireEvent.press(permalinkContainer);
 
-        expect(mockShowPermalink).toHaveBeenCalledWith(
+        expect(mockOpenPermalink).toHaveBeenCalledWith(
             serverUrl,
             '',
             baseProps.embedData.post_id,

@@ -31,6 +31,7 @@ import {
     isGif,
     isImage,
     isVideo,
+    isVoiceMessageFile,
     lookupMimeType,
     pathWithPrefix,
     uploadDisabledWarning,
@@ -203,6 +204,21 @@ describe('Image utils', () => {
             expect(isVideo({name: 'file.mp4', mimeType: 'video/mp4'} as unknown as FileInfo)).toBe(true);
             expect(isVideo({name: 'file.mov', mimeType: 'video/quicktime'} as unknown as FileInfo)).toBe(true);
             expect(isVideo({name: 'file.mkv', mimeType: 'video/x-matroska'} as unknown as FileInfo)).toBe(false);
+        });
+    });
+
+    describe('isVoiceMessageFile', () => {
+        it('recognizes in-app and legacy recorder voice files', () => {
+            expect(isVoiceMessageFile({name: 'voice_1730800000000.m4a', mime_type: 'audio/mp4'} as FileInfo)).toBe(true);
+            expect(isVoiceMessageFile({name: 'sound.mp4', mime_type: 'video/mp4'} as FileInfo)).toBe(true);
+            expect(isVoiceMessageFile({name: 'sound.m4a', mime_type: 'audio/mp4'} as FileInfo)).toBe(true);
+        });
+
+        it('leaves other media alone', () => {
+            expect(isVoiceMessageFile({name: 'holiday.mp4', mime_type: 'video/mp4'} as FileInfo)).toBe(false);
+            expect(isVoiceMessageFile({name: 'my_sound.mp4', mime_type: 'video/mp4'} as FileInfo)).toBe(false);
+            expect(isVoiceMessageFile({name: 'voice_note.mp4', mime_type: 'video/mp4'} as FileInfo)).toBe(false);
+            expect(isVoiceMessageFile(undefined)).toBe(false);
         });
     });
 

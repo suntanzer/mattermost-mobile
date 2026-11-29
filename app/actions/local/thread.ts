@@ -2,7 +2,7 @@
 // See LICENSE.txt for license information.
 
 import {defineMessages} from 'react-intl';
-import {DeviceEventEmitter} from 'react-native';
+import {DeviceEventEmitter, Platform} from 'react-native';
 
 import {ActionType, Events, General, Navigation, Screens} from '@constants';
 import DatabaseManager from '@database/manager';
@@ -18,6 +18,7 @@ import EphemeralStore from '@store/ephemeral_store';
 import NavigationStore from '@store/navigation_store';
 import {isTablet} from '@utils/helpers';
 import {logError} from '@utils/log';
+import {getThreadTopic} from '@utils/thread_topic';
 
 import type Model from '@nozbe/watermelondb/Model';
 
@@ -122,30 +123,16 @@ export const switchToThread = async (serverUrl: string, rootId: string, isFromNo
         // Get translation by user locale
         const translations = getTranslations(user.locale);
 
-        // Extract topic from root post message for header
-        let topic = '';
-        const msg = post.message || '';
-        const nlIdx = msg.indexOf('\n\n');
-        if (nlIdx !== -1) {
-            const topicLine = msg.substring(0, nlIdx);
-            const m = topicLine.match(/^\[\s*(.+?)\s*\]$/) ||
-                      topicLine.match(/^\*\*📌\s*(.+?)\*\*$/) ||
-                      topicLine.match(/^\*\*\s*(.+?)\s*\*\*$/);
-            if (m) {
-                topic = '📌 ' + m[1];
-            }
-        } else {
-            const bm = msg.match(/^\[\s*(.+?)\s*\]/);
-            if (bm) {
-                topic = '📌 ' + bm[1];
-            }
-        }
-        // No topic found — fallback to root post message
-        if (!topic) {
-            topic = msg.split('\n')[0] || translations[threadMessages.thread.id] || 'Thread';
-        }
+        // Topic from the root post for the header; fallback to the generic title.
+        const topic = getThreadTopic(post.message) || translations[threadMessages.thread.id] || 'Thread';
 
         DeviceEventEmitter.emit(Events.CLOSE_INPUT_ACCESSORY_VIEW);
+
+        if (Platform.OS === 'android' && !isTabletDevice) {
+            // The thread screen renders its own React bar on Android phones (see navigation_header).
+            goToScreen(Screens.THREAD, '', {rootId});
+            return {};
+        }
 
         goToScreen(Screens.THREAD, '', {rootId}, {
             topBar: {
@@ -156,6 +143,8 @@ export const switchToThread = async (serverUrl: string, rootId: string, isFromNo
                         passProps: {
                             topic,
                             channelName: channel.displayName,
+                            channelId: channel.id,
+                            rootId,
                         },
                     },
                 },

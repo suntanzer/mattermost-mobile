@@ -15,6 +15,7 @@ import {getTeammateNameDisplaySetting} from '@helpers/api/preference';
 import {processEntryModels, processEntryModelsForDeletion} from '@queries/servers/entry';
 import {isDMorGM} from '@utils/channel';
 import {logError} from '@utils/log';
+import {recordCacheEvent} from '@utils/perf_diag';
 import {processIsCRTEnabled} from '@utils/thread';
 
 export async function deferredAppEntryActions(
@@ -83,16 +84,25 @@ export async function restDeferredAppEntryActions(
             ...chData,
         };
 
+        // Teams whose channel list could not be fetched. Their channels would be
+        // missing from the combined list and deleted locally (with all their
+        // posts), so deletion is skipped for the whole sync when any failed.
+        const failedTeamIds: string[] = [];
+
         const processTeams = async () => {
             for (const team of teamQueue) {
                 let data: MyChannelsRequest = {};
                 try {
                     /* eslint-disable-next-line no-await-in-loop */
                     data = await fetchMyChannelsForTeam(serverUrl, team.id, false, since, true, false, isCRTEnabled, requestLabel);
+                    if (data.error || !data.channels) {
+                        failedTeamIds.push(team.id);
+                    }
 
                     combineChannelsData(combinedChannelsData, data);
 
                 } catch (error) {
+                    failedTeamIds.push(team.id);
                     logError('Error fetching channels for team', groupLabel, error);
                 }
 
@@ -127,7 +137,11 @@ export async function restDeferredAppEntryActions(
 
                 // previously we were deleting the models via processEntryModels, but we don't want to delete any
                 // teams or channels until we have fetched all the data for the team, which now is later in the code
-                processEntryModelsForDeletion({serverUrl, operator, teamData, chData: uniqueChannelsData});
+                if (failedTeamIds.length || !chData?.channels?.length) {
+                    recordCacheEvent('entry_deletion_skipped', {failedTeams: failedTeamIds.length, initialChannels: chData?.channels?.length ?? 0});
+                } else {
+                    processEntryModelsForDeletion({serverUrl, operator, teamData, chData: uniqueChannelsData});
+                }
 
                 if (uniqueChannelsData?.channels?.length && uniqueChannelsData.memberships?.length && initialTeamId) {
                     if (isCRTEnabled && initialTeamId) {

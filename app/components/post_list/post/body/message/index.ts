@@ -2,21 +2,28 @@
 // See LICENSE.txt for license information.
 
 import {withDatabase, withObservables} from '@nozbe/watermelondb/react';
-
-import {observeIfHighlightWithoutNotificationHasLicense} from '@queries/servers/system';
-import {observeCurrentUser} from '@queries/servers/user';
+import React, {type ComponentProps} from 'react';
 
 import Message from './message';
+import {observePostTextData, type PostTextData} from './observables';
 
 import type {WithDatabaseArgs} from '@typings/database/database';
 
-const withMessageInput = withObservables([], ({database}: WithDatabaseArgs) => {
-    const currentUser = observeCurrentUser(database);
-    const isHighlightWithoutNotificationLicensed = observeIfHighlightWithoutNotificationHasLicense(database);
-    return {
-        currentUser,
-        isHighlightWithoutNotificationLicensed,
-    };
-});
+type Props = ComponentProps<typeof Message> & {textData?: PostTextData};
 
-export default withDatabase(withMessageInput(Message));
+const ResolvedMessage = ({textData, ...props}: Props & {textData: PostTextData}) => (
+    React.createElement(Message, {...props, ...textData})
+);
+
+const enhanced = withObservables([], ({database}: WithDatabaseArgs) => ({
+    textData: observePostTextData(database),
+}));
+const ObservedMessage = withDatabase(enhanced(ResolvedMessage));
+
+const MessageWithData = (props: Props) => (props.textData ? (
+    React.createElement(ResolvedMessage, {...props, textData: props.textData})
+) : (
+    React.createElement(ObservedMessage, props)
+));
+
+export default MessageWithData;

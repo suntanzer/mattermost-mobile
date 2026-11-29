@@ -179,8 +179,9 @@ const Header = ({
         paddingTop: insets.top,
     }), [defaultHeight]);
 
-    const containerStyle = useMemo(() => (
-        [styles.container, containerAnimatedStyle]), [styles, containerAnimatedStyle]);
+    const isFixedHeader = !isLargeTitle && !scrollValue;
+    const Container = isFixedHeader ? View : Animated.View;
+    const containerStyle = [styles.container, isFixedHeader ? {height: defaultHeight, paddingTop: insets.top} : containerAnimatedStyle];
 
     const additionalTitleStyle = useMemo(() => {
         return {
@@ -193,7 +194,7 @@ const Header = ({
     }, [leftComponent, showBackButton, rightButtons]);
 
     return (
-        <Animated.View style={containerStyle}>
+        <Container style={containerStyle}>
             {showBackButton &&
             <Animated.View style={styles.leftContainer}>
                 <TouchableWithFeedback
@@ -278,7 +279,7 @@ const Header = ({
                 ))
                 }
             </Animated.View>
-        </Animated.View>
+        </Container>
     );
 };
 

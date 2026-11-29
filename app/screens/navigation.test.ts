@@ -1,9 +1,10 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
-import {DeviceEventEmitter, type EmitterSubscription} from 'react-native';
+import {DeviceEventEmitter, Dimensions, Platform, type EmitterSubscription} from 'react-native';
 import {Navigation} from 'react-native-navigation';
 
 import {Events, Preferences, Screens} from '@constants';
+import {CONVERSATION_SLIDE_MS} from '@constants/navigation';
 import NavigationStore from '@store/navigation_store';
 import {isTablet} from '@utils/helpers';
 
@@ -194,3 +195,46 @@ describe('openAttachmentOptions', () => {
         }, false);
     });
 });
+
+describe('Android custom navigation bars', () => {
+    const actual = jest.requireActual<typeof import('./navigation')>('./navigation');
+    const width = Dimensions.get('window').width;
+    const slide = (from: number, to: number) => ({
+        translationX: {from, to, duration: CONVERSATION_SLIDE_MS, interpolation: {type: 'decelerate', factor: 1.5}},
+    });
+
+    it('slides conversations in from the right and back out without waiting for content', () => {
+        const behind = -Math.round(width * 0.25);
+        expect(actual.conversationSlideAnimations(width)).toEqual({
+            push: {waitForRender: false, content: {enter: slide(width, 0), exit: slide(0, behind)}},
+            pop: {content: {enter: slide(behind, 0), exit: slide(0, width)}},
+        });
+    });
+
+    it.each([
+        [Screens.CHANNEL, Screens.HOME],
+        [Screens.GLOBAL_THREADS, Screens.HOME],
+        [Screens.THREAD, Screens.GLOBAL_THREADS],
+        [Screens.THREAD, Screens.CHANNEL],
+        [Screens.THREAD, Screens.HOME],
+    ])('pushes %s from %s with the React bar and the immediate slide', (name, origin) => {
+        const previousOS = Platform.OS;
+        Platform.OS = 'android';
+        const visible = jest.spyOn(NavigationStore, 'getVisibleScreen').mockReturnValue(origin);
+        const stack = jest.spyOn(NavigationStore, 'getScreensInStack').mockReturnValue([Screens.HOME, origin]);
+        jest.mocked(Navigation.push).mockClear();
+        try {
+            actual.goToScreen(name, '', {});
+            const options = jest.mocked(Navigation.push).mock.calls[0][1].component!.options!;
+            expect(jest.mocked(Navigation.push).mock.calls[0][0]).toBe(origin);
+            expect(options.topBar).toEqual(expect.objectContaining({visible: false, animate: false, height: 0}));
+            expect(options.animations).toEqual(actual.conversationSlideAnimations(width));
+            expect(JSON.stringify(options)).not.toContain('androidContentReadyId');
+        } finally {
+            Platform.OS = previousOS;
+            visible.mockRestore();
+            stack.mockRestore();
+        }
+    });
+});
+

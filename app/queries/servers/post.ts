@@ -128,6 +128,35 @@ export const queryPostReplies = (database: Database, rootId: string, excludeDele
     return database.get<PostModel>(POST).query(...clauses);
 };
 
+// Stored, non-deleted replies of a thread, newest first.
+export const queryThreadReplies = (database: Database, rootId: string, limit = 0) => {
+    const clauses: Q.Clause[] = [
+        Q.where('root_id', rootId),
+        Q.where('delete_at', Q.eq(0)),
+        Q.sortBy('create_at', Q.desc),
+    ];
+    if (limit) {
+        clauses.push(Q.take(limit));
+    }
+    return database.get<PostModel>(POST).query(...clauses);
+};
+
+// Newest stored posts of a channel; rootId '' restricts to root posts (CRT).
+export const queryRecentPostsInChannel = (database: Database, channelId: string, limit = 0, rootId?: string) => {
+    const clauses: Q.Clause[] = [
+        Q.where('channel_id', channelId),
+        Q.where('delete_at', Q.eq(0)),
+    ];
+    if (rootId != null) {
+        clauses.push(Q.where('root_id', rootId));
+    }
+    clauses.push(Q.sortBy('create_at', Q.desc));
+    if (limit) {
+        clauses.push(Q.take(limit));
+    }
+    return database.get<PostModel>(POST).query(...clauses);
+};
+
 export const getRecentPostsInThread = async (database: Database, rootId: string) => {
     const chunks = await queryPostsInThread(database, rootId, true, true).fetch();
     if (chunks.length) {
@@ -141,16 +170,8 @@ export const getRecentPostsInThread = async (database: Database, rootId: string)
 };
 
 export const getLastPostInThread = async (database: Database, rootId: string) => {
-    const chunks = await queryPostsInThread(database, rootId, true, true).fetch();
-    if (chunks.length) {
-        const recent = chunks[0];
-        const post = await getPostById(database, rootId);
-        if (post) {
-            const posts = await queryPostsChunk(database, rootId, recent.earliest, recent.latest, true, true, 1).fetch();
-            return posts[0];
-        }
-    }
-    return undefined;
+    const posts = await queryThreadReplies(database, rootId, 1).fetch();
+    return posts[0];
 };
 
 export const queryPostsChunk = (database: Database, id: string, earliest: number, latest: number, inThread = false, includeDeleted = false, limit = 0) => {

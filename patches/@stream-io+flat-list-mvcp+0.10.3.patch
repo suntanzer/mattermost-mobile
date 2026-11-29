@@ -1,0 +1,60 @@
+diff --git a/node_modules/@stream-io/flat-list-mvcp/src/FlatList.android.tsx b/node_modules/@stream-io/flat-list-mvcp/src/FlatList.android.tsx
+--- a/node_modules/@stream-io/flat-list-mvcp/src/FlatList.android.tsx
++++ b/node_modules/@stream-io/flat-list-mvcp/src/FlatList.android.tsx
+@@ -18,11 +18,11 @@
+     const isMvcpPropPresentRef = useRef(!!props.maintainVisibleContentPosition);
+ 
+     const autoscrollToTopThreshold = useRef<number | null>(
+-      props.maintainVisibleContentPosition?.autoscrollToTopThreshold ||
++      props.maintainVisibleContentPosition?.autoscrollToTopThreshold ??
+         -Number.MAX_SAFE_INTEGER
+     );
+     const minIndexForVisible = useRef<number>(
+-      props.maintainVisibleContentPosition?.minIndexForVisible || 1
++      props.maintainVisibleContentPosition?.minIndexForVisible ?? 1
+     );
+     const retryTimeoutId = useRef<NodeJS.Timeout>();
+     const debounceTimeoutId = useRef<NodeJS.Timeout>();
+@@ -82,10 +82,10 @@
+       // when the mvcp prop changes
+       // enable natively again, if the prop has changed
+       const propAutoscrollToTopThreshold =
+-        props.maintainVisibleContentPosition?.autoscrollToTopThreshold ||
++        props.maintainVisibleContentPosition?.autoscrollToTopThreshold ??
+         -Number.MAX_SAFE_INTEGER;
+       const propMinIndexForVisible =
+-        props.maintainVisibleContentPosition?.minIndexForVisible || 1;
++        props.maintainVisibleContentPosition?.minIndexForVisible ?? 1;
+       const hasMvcpChanged =
+         autoscrollToTopThreshold.current !== propAutoscrollToTopThreshold ||
+         minIndexForVisible.current !== propMinIndexForVisible ||
+@@ -127,6 +127,8 @@
+       };
+     }, []);
+ 
+-    return <FlatList<T> {...props} ref={refCallback} />;
++    // This Android shim already owns visible-position maintenance. Forwarding
++    // the prop to RN 0.77+ enables another keeper and applies offsets twice.
++    return <FlatList<T> {...props} maintainVisibleContentPosition={undefined} ref={refCallback} />;
+   }
+ ) as unknown) as typeof FlatList;
+diff --git a/node_modules/@stream-io/flat-list-mvcp/android/src/main/java/com/mvcpscrollviewmanager/MvcpScrollViewManagerModule.java b/node_modules/@stream-io/flat-list-mvcp/android/src/main/java/com/mvcpscrollviewmanager/MvcpScrollViewManagerModule.java
+--- a/node_modules/@stream-io/flat-list-mvcp/android/src/main/java/com/mvcpscrollviewmanager/MvcpScrollViewManagerModule.java
++++ b/node_modules/@stream-io/flat-list-mvcp/android/src/main/java/com/mvcpscrollviewmanager/MvcpScrollViewManagerModule.java
+@@ -123,10 +123,13 @@
+                 if (Math.abs(deltaY) > 1) {
+                   int currentScrollY = scrollViewUIHolder.getCurrentScrollY();
+                   boolean isWithinThreshold = currentScrollY <= autoscrollToTopThreshold;
+-                  scrollView.setScrollY(currentScrollY + deltaY);
+-                  // If the offset WAS within the threshold of the start, animate to the start.
+                   if (isWithinThreshold) {
+-                    scrollView.smoothScrollTo(scrollView.getScrollX(), 0);
++                    // An inverted chat already at its newest messages must stay there.
++                    // Moving to the old anchor first exposes old history for a frame.
++                    scrollView.scrollTo(scrollView.getScrollX(), 0);
++                  } else {
++                    // Readers browsing history keep the same visible message.
++                    scrollView.setScrollY(currentScrollY + deltaY);
+                   }
+                 }
+               }

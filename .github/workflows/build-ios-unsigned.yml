@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - custom-voice
+      - ios-build
   workflow_dispatch:
 
 jobs:

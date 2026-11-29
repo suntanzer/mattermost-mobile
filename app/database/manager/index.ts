@@ -28,10 +28,12 @@ import {beforeUpgrade} from '@helpers/database/upgrade';
 import {removePreauthSecret} from '@init/credentials';
 import {PlaybookRunModel, PlaybookChecklistModel, PlaybookChecklistItemModel, PlaybookRunPropertyFieldModel, PlaybookRunPropertyValueModel} from '@playbooks/database/models';
 import {getActiveServer, getServer, getServerByIdentifier} from '@queries/app/servers';
-import {logDebug, logError} from '@utils/log';
+import {logDebug, logError, logWarning} from '@utils/log';
 import {deleteIOSDatabase, getIOSAppGroupDetails, renameIOSDatabase} from '@utils/mattermost_managed';
 import {urlSafeBase64Encode} from '@utils/security';
 import {removeProtocol} from '@utils/url';
+
+import {markDatabaseCorrupt, resetDatabaseIfMarkedCorrupt} from './corruption';
 
 import type {AppDatabase, CreateServerDatabaseArgs, RegisterServerDatabaseArgs, Models, ServerDatabase, ServerDatabases} from '@typings/database/database';
 
@@ -194,6 +196,17 @@ class DatabaseManagerSingleton {
     * @returns {Promise<void>}
     */
     private initServerDatabase = async (serverUrl: string): Promise<void> => {
+        // A server database marked corrupt by the error handler is dropped before it is
+        // opened; launch then finds no current user and downloads everything again.
+        if (Platform.OS === 'android' && this.databaseDirectory) {
+            try {
+                if (await resetDatabaseIfMarkedCorrupt(this.databaseDirectory, urlSafeBase64Encode(serverUrl))) {
+                    logWarning('Removed corrupt server database, it will be rebuilt', serverUrl);
+                }
+            } catch (e) {
+                logError('Unable to reset corrupt server database', e);
+            }
+        }
         await this.createServerDatabase({
             config: {
                 dbName: serverUrl,
@@ -201,6 +214,20 @@ class DatabaseManagerSingleton {
                 serverUrl,
             },
         });
+    };
+
+    /**
+    * markServerDatabasesCorrupt: Flags every open server database so that it is
+    * removed and rebuilt on the next launch (Android).
+    */
+    public markServerDatabasesCorrupt = async (): Promise<void> => {
+        if (Platform.OS !== 'android' || !this.databaseDirectory) {
+            return;
+        }
+        const directory = this.databaseDirectory;
+        await Promise.all(Object.keys(this.serverDatabases).map((serverUrl) => (
+            markDatabaseCorrupt(directory, urlSafeBase64Encode(serverUrl))
+        )));
     };
 
     /**

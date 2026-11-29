@@ -2,6 +2,7 @@
 // See LICENSE.txt for license information.
 
 import React, {forwardRef} from 'react';
+import {View} from 'react-native';
 import Animated, {useAnimatedStyle, useDerivedValue} from 'react-native-reanimated';
 
 import {SEARCH_INPUT_HEIGHT, SEARCH_INPUT_MARGIN} from '@constants/view';
@@ -37,6 +38,8 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
     container: {
         backgroundColor: theme.sidebarBg,
         position: 'absolute',
+        top: 0,
+        left: 0,
         width: '100%',
         zIndex: 10,
     },
@@ -86,8 +89,17 @@ const NavigationHeader = forwardRef<SearchRef, Props>(({
         return {marginTop};
     }, [lockValue, headerOffset]);
 
+    // A fixed navigation bar has no scroll animation to wait for. Give native
+    // layout its real bounds in the first commit instead of a worklet update.
+    const isFixedHeader = !isLargeTitle && !hasSearch && !scrollValue && !lockValue;
+    const Container = isFixedHeader ? View : Animated.View;
+    const heightStyle = isFixedHeader ? {height: defaultHeight, minHeight: defaultHeight} : containerHeight;
+
     return (
-        <Animated.View style={[styles.container, containerHeight]}>
+        <Container
+            testID='navigation.header.container'
+            style={[styles.container, heightStyle]}
+        >
             <Header
                 defaultHeight={defaultHeight}
                 hasSearch={hasSearch}
@@ -124,10 +136,11 @@ const NavigationHeader = forwardRef<SearchRef, Props>(({
                     ref={ref}
                 />
             }
-        </Animated.View>
+        </Container>
     );
 });
 
 NavigationHeader.displayName = 'NavHeader';
 export default NavigationHeader;
 
+export type NavigationHeaderProps = Props;

@@ -6,7 +6,7 @@ import {Alert} from 'react-native';
 import {Navigation} from 'react-native-navigation';
 
 import {joinIfNeededAndSwitchToChannel, makeDirectChannel} from '@actions/remote/channel';
-import {showPermalink} from '@actions/remote/permalink';
+import {openPermalinkOrThread} from '@actions/remote/permalink';
 import {fetchUsersByUsernames} from '@actions/remote/user';
 import {DeepLink, Launch, Preferences, Screens} from '@constants';
 import DatabaseManager from '@database/manager';
@@ -32,7 +32,7 @@ jest.mock('@actions/remote/user', () => ({
 }));
 
 jest.mock('@actions/remote/permalink', () => ({
-    showPermalink: jest.fn(),
+    openPermalinkOrThread: jest.fn(),
 }));
 
 jest.mock('@queries/app/servers', () => ({
@@ -208,12 +208,12 @@ describe('parseAndHandleDeepLink', () => {
         expect(result).toEqual({error: false});
     });
 
-    it('should show permalink for Permalink deep link', async () => {
+    it('should open the permalink or thread for Permalink deep link', async () => {
         jest.mocked(DatabaseManager.searchUrl).mockReturnValueOnce('https://existingserver.com');
         jest.mocked(getActiveServerUrl).mockResolvedValueOnce('https://existingserver.com');
         const postid = '7b35c77a645e1906e03a2c330f';
         const result = await parseAndHandleDeepLink(`https://existingserver.com/team/pl/${postid}`, intl);
-        expect(showPermalink).toHaveBeenCalledWith('https://existingserver.com', 'team', postid);
+        expect(openPermalinkOrThread).toHaveBeenCalledWith('https://existingserver.com', 'team', postid);
         expect(result).toEqual({error: false});
     });
 

@@ -9,6 +9,7 @@ import {markChannelAsViewed, removeCurrentUserFromChannel, setChannelDeleteAt, s
 import {switchToGlobalDrafts} from '@actions/local/draft';
 import {switchToGlobalThreads} from '@actions/local/thread';
 import {loadCallForChannel} from '@calls/actions/calls';
+import {describeChannelCache} from '@components/post_list/observe_conversation_posts';
 import {DeepLink, Events, General, Preferences, Screens} from '@constants';
 import DatabaseManager from '@database/manager';
 import {privateChannelJoinPrompt} from '@helpers/api/channel';
@@ -29,6 +30,7 @@ import {generateChannelNameFromDisplayName, getDirectChannelName, isDMorGM} from
 import {getFullErrorMessage} from '@utils/errors';
 import {isTablet} from '@utils/helpers';
 import {logDebug, logError, logInfo} from '@utils/log';
+import {beginConversationOpen, markConversationOpen, noteConversationOpen} from '@utils/perf_diag';
 import {showMuteChannelSnackbar} from '@utils/snack_bar';
 import {displayGroupMessageName, displayUsername} from '@utils/user';
 
@@ -1184,11 +1186,17 @@ export async function switchToChannelById(serverUrl: string, channelId: string, 
         return {error: `${serverUrl} database not found`};
     }
 
+    beginConversationOpen('channel', channelId);
+    describeChannelCache(database, channelId).then(
+        (shape) => noteConversationOpen('channel', channelId, 'cache', shape),
+        () => noteConversationOpen('channel', channelId, 'cache', 'error'),
+    );
     DeviceEventEmitter.emit(Events.CHANNEL_SWITCH, true);
 
     fetchPostsForChannel(serverUrl, channelId, false, false, groupLabel);
     fetchChannelBookmarks(serverUrl, channelId, false, groupLabel);
     await switchToChannel(serverUrl, channelId, teamId, skipLastUnread);
+    markConversationOpen('channel', 'switched', channelId);
     openChannelIfNeeded(serverUrl, channelId, groupLabel);
     markChannelAsRead(serverUrl, channelId, false, groupLabel);
     fetchChannelStats(serverUrl, channelId, false, groupLabel);

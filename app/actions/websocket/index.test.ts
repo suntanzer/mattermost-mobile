@@ -22,6 +22,7 @@ import {getIsCRTEnabled} from '@queries/servers/thread';
 import {getCurrentUser} from '@queries/servers/user';
 import EphemeralStore from '@store/ephemeral_store';
 import NavigationStore from '@store/navigation_store';
+import {setTeamLoading} from '@store/team_load_store';
 import TestHelper from '@test/test_helper';
 
 import {handleFirstConnect, handleReconnect} from './index';
@@ -165,6 +166,39 @@ describe('WebSocket Index Actions', () => {
             expect(handlePlaybookReconnect).toHaveBeenCalledWith(serverUrl);
         });
 
+        it('runs overlapping reconnects one after another, collapsing extra requests into one rerun', async () => {
+            const mockEntryData = {
+                models: [],
+                initialTeamId: currentTeamId,
+                initialChannelId: currentChannelId,
+                prefData: {preferences: []},
+                teamData: {memberships: [], teams: []},
+                chData: {memberships: [], channels: []},
+                gmConverted: false,
+            };
+            let active = 0;
+            let maxActive = 0;
+            jest.mocked(entry).mockImplementation(async () => {
+                active += 1;
+                maxActive = Math.max(maxActive, active);
+                await new Promise((resolve) => setTimeout(resolve, 5));
+                active -= 1;
+                return mockEntryData;
+            });
+            jest.mocked(getCurrentUser).mockResolvedValue(TestHelper.fakeUserModel({id: currentUserId, locale: 'en'}));
+            jest.mocked(getConfig).mockResolvedValue({Version: '9.0.0'} as ClientConfig);
+
+            const results = await Promise.all([handleReconnect(serverUrl), handleReconnect(serverUrl), handleReconnect(serverUrl)]);
+
+            expect(results).toEqual([undefined, undefined, undefined]);
+            expect(maxActive).toBe(1);
+            expect(entry).toHaveBeenCalledTimes(2);
+
+            // Once idle, a new reconnect runs again.
+            await handleReconnect(serverUrl);
+            expect(entry).toHaveBeenCalledTimes(3);
+        });
+
         it('should fetch posts for channel screen', async () => {
             jest.mocked(NavigationStore.getScreensInStack).mockReturnValue(['Channel']);
             await handleReconnect(serverUrl);
@@ -208,6 +242,35 @@ describe('WebSocket Index Actions', () => {
 
             expect(markChannelAsViewed).not.toHaveBeenCalled();
             expect(EphemeralStore.setNotificationTapped).toHaveBeenCalledWith(false);
+        });
+
+        it('releases the unread spinner and returns the error when reconnect persistence fails', async () => {
+            const error = new Error('database write failed');
+            DatabaseManager.serverDatabases[serverUrl]!.operator.batchRecords = jest.fn().mockRejectedValueOnce(error);
+            jest.mocked(entry).mockResolvedValue({
+                models: [{}],
+                initialTeamId: currentTeamId,
+                initialChannelId: currentChannelId,
+                prefData: {preferences: []},
+                teamData: {memberships: [], teams: []},
+                chData: {memberships: [], channels: []},
+                gmConverted: false,
+            } as any);
+
+            const result = await handleReconnect(serverUrl);
+
+            expect(result).toBe(error);
+            expect(setTeamLoading).toHaveBeenNthCalledWith(1, serverUrl, true);
+            expect(setTeamLoading).toHaveBeenLastCalledWith(serverUrl, false);
+            expect(setLastFullSync).not.toHaveBeenCalled();
+        });
+
+        it('releases the unread spinner when entry throws before producing a result', async () => {
+            const error = new Error('request interrupted');
+            jest.mocked(entry).mockRejectedValueOnce(error);
+
+            expect(await handleReconnect(serverUrl)).toBe(error);
+            expect(setTeamLoading).toHaveBeenLastCalledWith(serverUrl, false);
         });
 
         it('should handle error in entry data', async () => {

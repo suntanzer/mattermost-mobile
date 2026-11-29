@@ -5,7 +5,7 @@ import React, {useCallback} from 'react';
 import {Text, View} from 'react-native';
 
 import {switchToChannelByName} from '@actions/remote/channel';
-import {showPermalink} from '@actions/remote/permalink';
+import {openPermalinkOrThread} from '@actions/remote/permalink';
 import {handleTeamChange} from '@actions/remote/team';
 import CompassIcon from '@components/compass_icon';
 import {useServerUrl} from '@context/server';
@@ -90,7 +90,7 @@ const InlineEntityLink = ({entityType, entityId, linkUrl}: InlineEntityLinkProps
         switch (entityType) {
             case INLINE_ENTITY_TYPE.POST: {
                 const teamName = linkUrl ? extractTeamNameFromUrl(linkUrl) : undefined;
-                await showPermalink(serverUrl, teamName || '', entityId);
+                await openPermalinkOrThread(serverUrl, teamName || '', entityId);
                 break;
             }
             case INLINE_ENTITY_TYPE.CHANNEL: {

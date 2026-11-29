@@ -62,8 +62,11 @@ internal fun mergePostsInChannel(db: WMDatabase, existingChunks: ReadableArray, 
 
 internal fun handlePostsInChannel(db: WMDatabase, channelId: String, earliest: Double, latest: Double) {
     try {
+        // Newest chunk first: findPostInChannel takes the first loose match, so an
+        // unordered result could extend an older chunk across a gap instead of
+        // appending incremental posts to the newest one (as JS RECEIVED_SINCE does).
         db.rawQuery(
-                "SELECT id, channel_id, earliest, latest FROM PostsInChannel WHERE channel_id = ?",
+                "SELECT id, channel_id, earliest, latest FROM PostsInChannel WHERE channel_id = ? ORDER BY latest DESC",
                 arrayOf(channelId)
         ).use { cursor ->
             if (cursor.count == 0) {

@@ -137,6 +137,8 @@ class DatabaseManagerSingleton {
         return undefined;
     };
 
+    public markServerDatabasesCorrupt = async (): Promise<void> => undefined;
+
     private initServerDatabase = async (serverUrl: string): Promise<void> => {
         await this.createServerDatabase({
             config: {

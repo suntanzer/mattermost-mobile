@@ -89,6 +89,35 @@ export const observeGlobalThreadsTab = (database: Database): Observable<string> 
     );
 };
 
+// Channel screen view per channel: thread cards (default) or the message list.
+export type ChannelViewMode = 'cards' | 'messages';
+export function parseChannelViewModes(value: unknown): Record<string, ChannelViewMode> {
+    if (value && typeof value === 'object') {
+        return value as Record<string, ChannelViewMode>;
+    }
+    if (typeof value === 'string') {
+        try {
+            return JSON.parse(value) || {};
+        } catch {
+            return {};
+        }
+    }
+    return {};
+}
+
+// Stored choice for the channel, else the default for its type: chat view for
+// direct and group messages, thread cards for channels.
+export const observeChannelViewMode = (database: Database, channelId: string, defaultMode: ChannelViewMode = 'cards'): Observable<ChannelViewMode> => {
+    return querySystemValue(database, SYSTEM_IDENTIFIERS.CHANNEL_VIEW_MODES).observe().pipe(
+        switchMap((result) => (result.length ? result[0].observe() : of$({value: {}}))),
+        switchMap((model) => {
+            const stored = parseChannelViewModes(model.value)[channelId];
+            return of$<ChannelViewMode>(stored === 'messages' || stored === 'cards' ? stored : defaultMode);
+        }),
+        distinctUntilChanged(),
+    );
+};
+
 export const getPushVerificationStatus = async (serverDatabase: Database): Promise<string> => {
     try {
         const status = await serverDatabase.get<SystemModel>(SYSTEM).find(SYSTEM_IDENTIFIERS.PUSH_VERIFICATION_STATUS);
@@ -652,5 +681,20 @@ export const observeIsMinimumLicenseTier = (database: Database, shortSku: Licens
             return of$(meetsMinimumTier);
         }),
         distinctUntilChanged(),
+    );
+};
+
+export type StoredThreadReplyPreview = {post_id: string; user_id: string; message: string; create_at: number};
+export type ThreadReplyPreviewMap = Record<string, StoredThreadReplyPreview>;
+
+export const getThreadReplyPreviews = async (database: Database): Promise<ThreadReplyPreviewMap> => {
+    const records = await querySystemValue(database, SYSTEM_IDENTIFIERS.THREAD_REPLY_PREVIEWS).fetch();
+    return (records[0]?.value as ThreadReplyPreviewMap | undefined) ?? {};
+};
+
+export const observeThreadReplyPreview = (database: Database, threadId: string) => {
+    return querySystemValue(database, SYSTEM_IDENTIFIERS.THREAD_REPLY_PREVIEWS).observeWithColumns(['value']).pipe(
+        switchMap((records) => of$((records[0]?.value as ThreadReplyPreviewMap | undefined)?.[threadId])),
+        distinctUntilChanged((a, b) => a?.post_id === b?.post_id && a?.message === b?.message),
     );
 };

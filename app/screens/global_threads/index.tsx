@@ -3,12 +3,15 @@
 
 import {withDatabase, withObservables} from '@nozbe/watermelondb/react';
 import {distinctUntilChanged, switchMap} from '@nozbe/watermelondb/utils/rx';
+import React, {type ComponentProps} from 'react';
+import {View} from 'react-native';
 import {of as of$} from 'rxjs';
 
 import {observeCurrentTeamId, observeGlobalThreadsTab} from '@queries/servers/system';
 import {queryThreadsInTeam} from '@queries/servers/thread';
 
 import GlobalThreads from './global_threads';
+import GlobalThreadsNavigationHeader from './navigation_header';
 
 import type {WithDatabaseArgs} from '@typings/database/database';
 
@@ -26,4 +29,18 @@ const enhanced = withObservables([], ({database}: WithDatabaseArgs) => {
     };
 });
 
-export default withDatabase(enhanced(GlobalThreads));
+const ObservedGlobalThreads = withDatabase(enhanced(GlobalThreads));
+
+// The navigation bar is independent of tabs and unread-count queries. Mount it
+// immediately and keep the same native view when the observed content arrives.
+const GlobalThreadsScreen = (props: ComponentProps<typeof ObservedGlobalThreads>) => (
+    <View style={{flex: 1}}>
+        <GlobalThreadsNavigationHeader componentId={props.componentId}/>
+        <ObservedGlobalThreads
+            {...props}
+            showHeader={false}
+        />
+    </View>
+);
+
+export default GlobalThreadsScreen;

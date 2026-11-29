@@ -11,13 +11,14 @@ import {General, Permissions} from '@constants';
 import {MM_TABLES} from '@constants/database';
 import {sanitizeLikeString} from '@helpers/database';
 import EphemeralStore from '@store/ephemeral_store';
-import {isDefaultChannel, isDMorGM} from '@utils/channel';
+import {isDefaultChannel, isDingTalkChannelName, isDMorGM, isTypeDMorGM} from '@utils/channel';
+import {recordCacheEvent} from '@utils/perf_diag';
 import {hasPermission} from '@utils/role';
 import {isSystemAdmin} from '@utils/user';
 
 import {prepareDeletePost} from './post';
 import {queryRoles} from './role';
-import {observeCurrentChannelId, getCurrentChannelId, observeCurrentUserId, observeConfigBooleanValue} from './system';
+import {observeCurrentChannelId, getCurrentChannelId, observeCurrentUserId, observeConfigBooleanValue, observeChannelViewMode, type ChannelViewMode} from './system';
 import {observeCurrentUser, observeTeammateNameDisplay} from './user';
 
 import type ServerDataOperator from '@database/operator/server_data_operator';
@@ -208,6 +209,7 @@ export const prepareDeleteChannel = async (serverUrl: string, channel: ChannelMo
     }
 
     EphemeralStore.unsetChannelPlaybooksSynced(serverUrl, channel.id);
+    recordCacheEvent('channel_deleted', {id: channel.id, posts: posts?.length ?? 0});
 
     return preparedModels;
 };
@@ -835,4 +837,13 @@ export const observeIsChannelAutotranslated = (database: Database, channelId: st
 
         return true;
     }));
+};
+
+export const defaultChannelViewMode = (channelType?: ChannelType): ChannelViewMode => (isTypeDMorGM(channelType) ? 'messages' : 'cards');
+
+export const observeChannelViewModeForChannel = (database: Database, channelId: string): Observable<ChannelViewMode> => {
+    return observeChannel(database, channelId).pipe(
+        switchMap((c) => (isDingTalkChannelName(c?.name) ? of$<ChannelViewMode>('messages') : observeChannelViewMode(database, channelId, defaultChannelViewMode(c?.type)))),
+        distinctUntilChanged(),
+    );
 };

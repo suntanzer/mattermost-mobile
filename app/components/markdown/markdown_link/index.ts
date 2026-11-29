@@ -4,14 +4,15 @@
 import {withDatabase, withObservables} from '@nozbe/watermelondb/react';
 
 import {observeConfigValue} from '@queries/servers/system';
+import {sharedDatabaseObservable} from '@utils/shared_db_observable';
 
 import MarkdownLink from './markdown_link';
 
 import type {WithDatabaseArgs} from '@typings/database/database';
 
 const enhance = withObservables([], ({database}: WithDatabaseArgs) => {
-    const experimentalNormalizeMarkdownLinks = observeConfigValue(database, 'ExperimentalNormalizeMarkdownLinks');
-    const siteURL = observeConfigValue(database, 'SiteURL');
+    const experimentalNormalizeMarkdownLinks = sharedDatabaseObservable(database, 'config:ExperimentalNormalizeMarkdownLinks', () => observeConfigValue(database, 'ExperimentalNormalizeMarkdownLinks'));
+    const siteURL = sharedDatabaseObservable(database, 'config:SiteURL', () => observeConfigValue(database, 'SiteURL'));
 
     return {
         experimentalNormalizeMarkdownLinks,

@@ -9,10 +9,11 @@ import {combineLatestWith, distinctUntilChanged, switchMap} from 'rxjs/operators
 import {General} from '@constants';
 import {queryPlaybookRunsPerChannel} from '@playbooks/database/queries/run';
 import {observeIsPlaybooksEnabled} from '@playbooks/database/queries/version';
-import {observeChannel, observeChannelInfo, observeIsChannelAutotranslated} from '@queries/servers/channel';
+import {observeChannel, observeChannelInfo, observeChannelViewModeForChannel, observeIsChannelAutotranslated} from '@queries/servers/channel';
 import {observeCanAddBookmarks, queryBookmarks} from '@queries/servers/channel_bookmark';
 import {observeConfigBooleanValue, observeCurrentTeamId, observeCurrentUserId} from '@queries/servers/system';
 import {observeIsUserLanguageSupportedByAutotranslation, observeUser} from '@queries/servers/user';
+import {isDingTalkChannelName} from '@utils/channel';
 import {
     getUserCustomStatus,
     getUserIdFromChannelName,
@@ -125,6 +126,8 @@ const enhanced = withObservables(['channelId'], ({channelId, database}: OwnProps
         hasBookmarks,
         isBookmarksEnabled,
         isChannelAutotranslated,
+        viewMode: observeChannelViewModeForChannel(database, channelId),
+        isDingTalk: channel.pipe(switchMap((c) => of$(isDingTalkChannelName(c?.name)))),
         isCustomStatusEnabled,
         isCustomStatusExpired,
         isOwnDirectMessage,

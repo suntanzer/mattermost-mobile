@@ -24,6 +24,7 @@ import {dismissAllModalsAndPopToRoot, dismissAllModalsAndPopToScreen} from '@scr
 import EphemeralStore from '@store/ephemeral_store';
 import {isTablet} from '@utils/helpers';
 import {logDebug, logError, logInfo} from '@utils/log';
+import {markConversationOpen, recordCacheEvent} from '@utils/perf_diag';
 import {displayGroupMessageName, displayUsername, getUserIdFromChannelName} from '@utils/user';
 
 import type ServerDataOperator from '@database/operator/server_data_operator';
@@ -88,6 +89,7 @@ export async function switchToChannel(serverUrl: string, channelId: string, team
                 if (models.length && !prepareRecordsOnly) {
                     await operator.batchRecords(models, 'switchToChannel');
                 }
+                markConversationOpen('channel', 'db_written', channelId);
 
                 if (isTabletDevice) {
                     await dismissAllModalsAndPopToRoot();
@@ -300,6 +302,7 @@ export async function updateMyChannelFromWebsocket(serverUrl: string, channelMem
         const member = await getMyChannel(database, channelMember.channel_id);
 
         if (member && Boolean(member.autotranslationDisabled) !== Boolean(channelMember.autotranslation_disabled)) {
+            recordCacheEvent('member_autotranslation_changed', {id: channelMember.channel_id, local: member.autotranslationDisabled, server: channelMember.autotranslation_disabled});
             await deletePostsForChannel(serverUrl, channelMember.channel_id);
         }
 
@@ -538,6 +541,7 @@ export async function deletePostsForChannel(serverUrl: string, channelId: string
             preparedModels.push(myChannel);
         }
 
+        recordCacheEvent('channel_posts_deleted', {id: channelId, posts: posts.length, chunks: postsInChannel.length, threadChunks: threadRanges.length});
         if (preparedModels.length && !prepareRecordsOnly) {
             await operator.batchRecords(preparedModels, 'deletePostsForChannel');
             DeviceEventEmitter.emit(Events.POST_DELETED_FOR_CHANNEL, {serverUrl, channelId, teamId: channel.teamId});

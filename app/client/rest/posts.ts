@@ -11,6 +11,7 @@ export interface ClientPostsMix {
     createPost: (post: Post) => Promise<Post>;
     updatePost: (post: Post) => Promise<Post>;
     getPost: (postId: string, groupLabel?: RequestGroupLabel) => Promise<Post>;
+    getPostsByIds: (postIds: string[], groupLabel?: RequestGroupLabel) => Promise<Post[]>;
     patchPost: (postPatch: Partial<Post> & {id: string}) => Promise<Post>;
     deletePost: (postId: string) => Promise<any>;
     burnPostNow: (postId: string) => Promise<any>;
@@ -51,6 +52,13 @@ const ClientPosts = <TBase extends Constructor<ClientBase>>(superclass: TBase) =
         return this.doFetch(
             `${this.getPostRoute(post.id)}`,
             {method: 'put', body: post},
+        );
+    };
+
+    getPostsByIds = async (postIds: string[], groupLabel?: RequestGroupLabel) => {
+        return this.doFetch(
+            `${this.getPostsRoute()}/ids`,
+            {method: 'post', body: postIds, groupLabel},
         );
     };
 

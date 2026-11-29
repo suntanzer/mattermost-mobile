@@ -92,7 +92,7 @@ const entryRest = async (serverUrl: string, teamId?: string, channelId?: string,
 
         const isCRTEnabled = Boolean(prefData.preferences && processIsCRTEnabled(prefData.preferences, confResp.config?.CollapsedThreads, confResp.config?.FeatureFlagCollapsedThreads, confResp.config?.Version));
         if (prefData.preferences) {
-            const crtToggled = await getHasCRTChanged(database, prefData.preferences);
+            const crtToggled = await getHasCRTChanged(database, prefData.preferences, confResp.config);
             if (crtToggled) {
                 const currentServerUrl = await DatabaseManager.getActiveServerUrl();
                 const isSameServer = currentServerUrl === serverUrl;

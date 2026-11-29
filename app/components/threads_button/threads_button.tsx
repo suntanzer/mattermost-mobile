@@ -21,6 +21,7 @@ import {useTheme} from '@context/theme';
 import {useIsTablet} from '@hooks/device';
 import {usePreventDoubleTap} from '@hooks/utils';
 import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
+import {setActiveTopic} from '@utils/topics';
 
 const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
     icon: {
@@ -70,6 +71,7 @@ const ThreadsButton = ({
 
     const handlePress = usePreventDoubleTap(useCallback(() => {
         DeviceEventEmitter.emit(Events.ACTIVE_SCREEN, THREAD);
+        setActiveTopic(null); // the Threads button always opens the full list
         if (onPress) {
             onPress();
         } else {

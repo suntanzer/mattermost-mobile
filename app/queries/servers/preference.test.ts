@@ -296,26 +296,41 @@ describe('Preference Queries', () => {
     });
 
     describe('getHasCRTChanged', () => {
-        it('should detect CRT changes', async () => {
-            await operator.handlePreferences({
-                preferences: [{
-                    user_id: 'user1',
-                    category: Preferences.CATEGORIES.DISPLAY_SETTINGS,
-                    name: Preferences.COLLAPSED_REPLY_THREADS,
-                    value: 'off',
-                }],
+        const crtPref = (value: string) => ({
+            user_id: 'user1',
+            category: Preferences.CATEGORIES.DISPLAY_SETTINGS,
+            name: Preferences.COLLAPSED_REPLY_THREADS,
+            value,
+        });
+        const setup = async (collapsedThreads: string, localValue: string) => {
+            await operator.handleConfigs({
+                configs: [{id: 'Version', value: '11.4.0'}, {id: 'CollapsedThreads', value: collapsedThreads}],
+                configsToDelete: [],
                 prepareRecordsOnly: false,
             });
+            await operator.handlePreferences({preferences: [crtPref(localValue)], prepareRecordsOnly: false});
+        };
 
-            const newPrefs = [{
-                user_id: 'user1',
-                category: Preferences.CATEGORIES.DISPLAY_SETTINGS,
-                name: Preferences.COLLAPSED_REPLY_THREADS,
-                value: 'on',
-            }];
+        it('should detect CRT changes', async () => {
+            await setup('default_on', 'off');
+            expect(await getHasCRTChanged(database, [crtPref('on')])).toBe(true);
+        });
 
-            const changed = await getHasCRTChanged(database, newPrefs);
-            expect(changed).toBe(true);
+        it('detects turning CRT off when the server lets users choose', async () => {
+            await setup('default_on', 'on');
+            expect(await getHasCRTChanged(database, [crtPref('off')])).toBe(true);
+        });
+
+        it('does not report a change when the server forces CRT on, whatever the preference says', async () => {
+            await setup('always_on', 'off');
+            expect(await getHasCRTChanged(database, [crtPref('off')])).toBe(false);
+            expect(await getHasCRTChanged(database, [crtPref('on')])).toBe(false);
+        });
+
+        it('evaluates the new preference with the config it was fetched with', async () => {
+            await setup('default_on', 'on');
+            const config = {Version: '11.4.0', CollapsedThreads: 'always_on'} as Partial<ClientConfig>;
+            expect(await getHasCRTChanged(database, [crtPref('off')], config)).toBe(false);
         });
 
         it('should handle no CRT preference', async () => {

@@ -15,6 +15,7 @@ import * as scheduledPost from '@actions/websocket/scheduled_post';
 import * as calls from '@calls/connection/websocket_event_handlers';
 import {WebsocketEvents} from '@constants';
 import {handlePlaybookEvents} from '@playbooks/actions/websocket/events';
+import {THREAD_STATUS_EVENT} from '@utils/thread_status';
 
 import * as category from './category';
 import * as channel from './channel';
@@ -29,6 +30,7 @@ import {handleAddCustomEmoji, handleReactionRemovedFromPostEvent, handleReaction
 import {handleUserRoleUpdatedEvent, handleTeamMemberRoleUpdatedEvent, handleRoleUpdatedEvent} from './roles';
 import {handleLicenseChangedEvent, handleConfigChangedEvent} from './system';
 import * as teams from './teams';
+import {handleThreadBridgeStatusEvent} from './thread_status';
 import {handleThreadUpdatedEvent, handleThreadReadChangedEvent, handleThreadFollowChangedEvent} from './threads';
 import {handleUserUpdatedEvent, handleUserTypingEvent, handleStatusChangedEvent, handleCustomProfileAttributesValuesUpdatedEvent, handleCustomProfileAttributesFieldUpdatedEvent, handleCustomProfileAttributesFieldDeletedEvent} from './users';
 
@@ -343,6 +345,11 @@ export async function handleWebSocketEvent(serverUrl: string, msg: WebSocketMess
         // File access control
         case WebsocketEvents.FILE_DOWNLOAD_REJECTED:
             files.handleFileDownloadRejected(serverUrl, msg);
+            break;
+
+        // Live bridge status (thread-topic plugin)
+        case THREAD_STATUS_EVENT:
+            handleThreadBridgeStatusEvent(serverUrl, msg);
             break;
 
         // Toast control

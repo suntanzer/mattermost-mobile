@@ -193,7 +193,8 @@ export default class BaseDataOperator {
                 }, description);
             }
         } catch (e) {
-            logWarning('batchRecords error ', description, e as Error);
+            // Error objects serialize to {} in the app log; keep the message.
+            logWarning('batchRecords error ', description, e instanceof Error ? `${e.name}: ${e.message}` : String(e));
         }
     }
 

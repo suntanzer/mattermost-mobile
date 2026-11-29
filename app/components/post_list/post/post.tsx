@@ -16,8 +16,10 @@ import {isCallsCustomMessage} from '@calls/utils';
 import UnrevealedBurnOnReadPost from '@components/post_list/post/burn_on_read/unrevealed';
 import SystemAvatar from '@components/system_avatar';
 import SystemHeader from '@components/system_header';
+import {CHANNEL_CONTENT_READY_NATIVE_ID} from '@constants/navigation';
 import {POST_TIME_TO_FAIL} from '@constants/post';
 import * as Screens from '@constants/screens';
+import {PROFILE_PICTURE_SIZE} from '@constants/view';
 import {useKeyboardAnimationContext} from '@context/keyboard_animation';
 import {useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
@@ -27,6 +29,7 @@ import PerformanceMetricsManager from '@managers/performance_metrics_manager';
 import {openAsBottomSheet} from '@screens/navigation';
 import {isBoRPost, isUnrevealedBoRPost} from '@utils/bor';
 import {hasJumboEmojiOnly} from '@utils/emoji/helpers';
+import {markConversationContent, recordConversationRowMount} from '@utils/perf_diag';
 import {fromAutoResponder, isFromWebhook, isPostFailed, isPostPendingOrFailed, isSystemMessage} from '@utils/post';
 import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
 
@@ -34,12 +37,15 @@ import Avatar from './avatar';
 import Body from './body';
 import Footer from './footer';
 import Header from './header';
+import ResolvedHeader from './header/header';
 import PreHeader from './pre_header';
 import ShimmerAnimation from './shimmer_animation';
 import SystemMessage from './system_message';
 import UnreadDot from './unread_dot';
 import useShimmerAnimation from './use_shimmer_animation';
 
+import type {PostHeaderData} from './header/observables';
+import type {PostTextData} from '@components/post_list/post/body/message/observables';
 import type PostModel from '@typings/database/models/servers/post';
 import type ThreadModel from '@typings/database/models/servers/thread';
 import type UserModel from '@typings/database/models/servers/user';
@@ -47,6 +53,7 @@ import type {SearchPattern} from '@typings/global/markdown';
 import type {AvailableScreens} from '@typings/screens/navigation';
 
 type PostProps = {
+    textData?: PostTextData;
     appsEnabled: boolean;
     canDelete: boolean;
     currentUser?: UserModel;
@@ -67,11 +74,13 @@ type PostProps = {
     isPostAddChannelMember: boolean;
     isPostPriorityEnabled: boolean;
     location: AvailableScreens;
+    nativeID?: string;
     post: PostModel;
     rootId?: string;
     previousPost?: PostModel;
     isLastPost: boolean;
     hasReactions: boolean;
+    headerData?: PostHeaderData;
     searchPatterns?: SearchPattern[];
     shouldRenderReplyButton?: boolean;
     showAddReaction?: boolean;
@@ -108,6 +117,8 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => {
             flex: 1,
         },
         profilePictureContainer: {
+            minWidth: PROFILE_PICTURE_SIZE,
+            minHeight: PROFILE_PICTURE_SIZE,
             marginBottom: 5,
             marginRight: 10,
             marginTop: 10,
@@ -117,10 +128,12 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => {
             flexDirection: 'column',
         },
         rightColumnPadding: {paddingBottom: 3},
+        threadFooterSlot: {minHeight: 40},
     };
 });
 
 const Post = ({
+    textData,
     appsEnabled,
     canDelete,
     currentUser,
@@ -141,9 +154,11 @@ const Post = ({
     isPostAddChannelMember,
     isPostPriorityEnabled,
     location,
+    nativeID,
     post,
     rootId,
     hasReactions,
+    headerData,
     searchPatterns,
     shouldRenderReplyButton,
     skipSavedHeader,
@@ -291,9 +306,20 @@ const Post = ({
         PerformanceMetricsManager.endMetric('mobile_channel_switch', serverUrl);
     });
 
+    useEffect(() => {
+        recordConversationRowMount();
+    }, []);
+
     const onLayout = useCallback((e: LayoutChangeEvent) => {
         setLayoutWidth(e.nativeEvent.layout.width);
-    }, []);
+        if (nativeID === CHANNEL_CONTENT_READY_NATIVE_ID) {
+            if (location === Screens.THREAD) {
+                markConversationContent('thread', rootId || post.rootId || post.id);
+            } else if (location === Screens.CHANNEL) {
+                markConversationContent('channel', post.channelId);
+            }
+        }
+    }, [nativeID, location, rootId, post]);
 
     const highlightSaved = isSaved && !skipSavedHeader;
     const hightlightPinned = post.isPinned && !skipPinnedHeader;
@@ -323,7 +349,10 @@ const Post = ({
         postAvatar = <View style={styles.consecutivePostContainer}/>;
     } else {
         postAvatar = (
-            <View style={[styles.profilePictureContainer, pendingPostStyle]}>
+            <View
+                style={[styles.profilePictureContainer, pendingPostStyle]}
+                testID={`${itemTestID}.avatar_slot`}
+            >
                 {(isAutoResponder || isSystemPost) ? (
                     <SystemAvatar theme={theme}/>
                 ) : (
@@ -345,22 +374,28 @@ const Post = ({
                 />
             );
         } else {
-            header = (
-                <Header
-                    currentUser={currentUser}
-                    differentThreadSequence={differentThreadSequence}
-                    isAutoResponse={isAutoResponder}
-                    isCRTEnabled={isCRTEnabled}
-                    isEphemeral={isEphemeral}
-                    isPendingOrFailed={isPendingOrFailed}
-                    isSystemPost={isSystemPost}
-                    isWebHook={isWebHook}
-                    location={location}
-                    post={post}
-                    showPostPriority={showPostPriority}
-                    shouldRenderReplyButton={shouldRenderReplyButton}
-                    isChannelAutotranslated={isChannelAutotranslated}
+            const headerProps = {
+                currentUser,
+                differentThreadSequence,
+                isAutoResponse: isAutoResponder,
+                isCRTEnabled,
+                isEphemeral,
+                isPendingOrFailed,
+                isSystemPost,
+                isWebHook,
+                location,
+                post,
+                showPostPriority,
+                shouldRenderReplyButton,
+                isChannelAutotranslated,
+            };
+            header = headerData ? (
+                <ResolvedHeader
+                    {...headerProps}
+                    {...headerData}
                 />
+            ) : (
+                <Header {...headerProps}/>
             );
         }
     }
@@ -401,6 +436,7 @@ const Post = ({
     } else {
         body = (
             <Body
+                textData={textData}
                 appsEnabled={appsEnabled}
                 hasFiles={hasFiles}
                 hasReactions={hasReactions}
@@ -429,11 +465,16 @@ const Post = ({
     if (isCRTEnabled && thread && location !== Screens.THREAD && !(rootId && location === Screens.PERMALINK)) {
         if (thread.replyCount > 0 || thread.isFollowing) {
             footer = (
-                <Footer
-                    channelId={post.channelId}
-                    location={location}
-                    thread={thread}
-                />
+                <View
+                    style={styles.threadFooterSlot}
+                    testID={`${itemTestID}.thread_footer_slot`}
+                >
+                    <Footer
+                        channelId={post.channelId}
+                        location={location}
+                        thread={thread}
+                    />
+                </View>
             );
         }
         if (thread.unreadMentions || thread.unreadReplies) {
@@ -470,6 +511,7 @@ const Post = ({
     return (
         <View
             testID={testID}
+            nativeID={nativeID}
             style={[styles.postStyle, style, highlightedStyle]}
             onLayout={onLayout}
         >

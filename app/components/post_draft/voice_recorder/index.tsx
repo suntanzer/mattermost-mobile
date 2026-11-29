@@ -1,8 +1,9 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+import {cacheDirectory} from 'expo-file-system';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {Alert, StyleSheet, Text, View} from 'react-native';
+import {Alert, Platform, StyleSheet, Text, View} from 'react-native';
 import AudioRecorderPlayer from 'react-native-audio-recorder-player';
 
 import {createPost} from '@actions/remote/post';
@@ -24,6 +25,19 @@ type Props = {
 
 const audioRecorderPlayer = new AudioRecorderPlayer();
 
+// The library's default output is cache/sound.mp4 on Android, and Android
+// uploads use the on-disk name, so the server stored every voice message as
+// video/mp4. Record to a unique voice_<ts>.m4a instead (same AAC/MPEG-4 data).
+// iOS resolves a bare file name inside its caches directory; Android needs an
+// absolute filesystem path.
+export function voiceRecordingPath(fileName: string, os = Platform.OS, cacheDir = cacheDirectory) {
+    if (os === 'android' && cacheDir) {
+        const dir = cacheDir.replace(/^file:\/\//, '');
+        return `${dir}${dir.endsWith('/') ? '' : '/'}${fileName}`;
+    }
+    return fileName;
+}
+
 function formatDuration(ms: number): string {
     const totalSeconds = Math.floor(ms / 1000);
     const minutes = Math.floor(totalSeconds / 60);
@@ -38,6 +52,7 @@ export default function VoiceRecorder({channelId, rootId, onClose}: Props) {
     const [sending, setSending] = useState(false);
     const stoppedRef = useRef(false);
     const mountedRef = useRef(true);
+    const fileNameRef = useRef(`voice_${Date.now()}.m4a`);
 
     useEffect(() => {
         mountedRef.current = true;
@@ -67,7 +82,7 @@ export default function VoiceRecorder({channelId, rootId, onClose}: Props) {
 
         try {
             stoppedRef.current = false;
-            await audioRecorderPlayer.startRecorder();
+            await audioRecorderPlayer.startRecorder(voiceRecordingPath(fileNameRef.current));
             audioRecorderPlayer.addRecordBackListener((e) => {
                 if (mountedRef.current) {
                     setDuration(e.currentPosition);
@@ -111,7 +126,7 @@ export default function VoiceRecorder({channelId, rootId, onClose}: Props) {
 
             const fileInfo: FileInfo = {
                 clientId: generateId(),
-                name: `voice_${Date.now()}.m4a`,
+                name: fileNameRef.current,
                 mime_type: 'audio/mp4',
                 extension: 'm4a',
                 size: 0,

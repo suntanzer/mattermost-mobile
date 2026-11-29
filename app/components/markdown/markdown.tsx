@@ -17,6 +17,7 @@ import {SNACK_BAR_TYPE} from '@constants/snack_bar';
 import {useServerUrl} from '@context/server';
 import {logError} from '@utils/log';
 import {computeTextStyle, getMarkdownBlockStyles, getMarkdownTextStyles} from '@utils/markdown';
+import {perfDiagNow, recordMarkdownParse, recordMarkdownRender} from '@utils/perf_diag';
 import {showSnackBar} from '@utils/snack_bar';
 import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
 import {typography} from '@utils/typography';
@@ -702,6 +703,7 @@ const Markdown = ({
 
     const output = useMemo(() => {
         let ast;
+        const parseStart = perfDiagNow();
         try {
             ast = parser.parse(value.toString());
 
@@ -731,6 +733,7 @@ const Markdown = ({
                     ast.appendChild(node);
                 }
             }
+            recordMarkdownParse(perfDiagNow() - parseStart);
         } catch (e) {
             if (!errorLogged.current) {
                 logError('An error occurred while parsing Markdown', e);
@@ -748,7 +751,9 @@ const Markdown = ({
         }
 
         try {
+            const renderStart = perfDiagNow();
             const generatedOutput = renderer.render(ast);
+            recordMarkdownRender(perfDiagNow() - renderStart);
             return generatedOutput;
         } catch (e) {
             if (!errorLogged.current) {

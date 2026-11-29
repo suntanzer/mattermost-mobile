@@ -1,8 +1,9 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+import {ActionType} from '@constants';
 import DatabaseManager from '@database/manager';
-import {queryPostsById, queryPostsChunk} from '@queries/servers/post';
+import {queryPostsById, queryPostsChunk, queryPostsInChannel} from '@queries/servers/post';
 import TestHelper from '@test/test_helper';
 
 import {fetchPostAuthors, fetchPostsForChannel} from './post';
@@ -44,6 +45,23 @@ describe('post.auxilary', () => {
 
         const postsByChannel = await queryPostsChunk(operator.database, 'channelid1', 0, Date.now());
         expect(postsByChannel.length).toBe(20);
+    });
+
+    it('extends the cached chunk with incremental results instead of detaching them', async () => {
+        const cached = [100, 200].map((at) => TestHelper.fakePost({channel_id: 'channelid1', id: `cached${at}`, user_id: user1.id, create_at: at}));
+        await operator.handlePosts({
+            actionType: ActionType.POSTS.RECEIVED_IN_CHANNEL,
+            order: cached.map((p) => p.id).reverse(),
+            posts: cached,
+            prepareRecordsOnly: false,
+        });
+        const since = [300, 400].map((at) => TestHelper.fakePost({channel_id: 'channelid1', id: `reply${at}`, user_id: user1.id, create_at: at, root_id: 'cached100'}));
+        (fetchPostsForChannel as jest.Mock).mockResolvedValue({posts: since, order: ['reply400', 'reply300'], actionType: ActionType.POSTS.RECEIVED_SINCE});
+
+        await processChannelPostsByTeam(serverUrl, ['channelid1']);
+
+        const chunks = await queryPostsInChannel(operator.database, 'channelid1').fetch();
+        expect(chunks.map(({earliest, latest}) => [earliest, latest])).toEqual([[100, 400]]);
     });
 
     it('should fetch post authors', async () => {

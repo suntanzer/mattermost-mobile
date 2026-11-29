@@ -2,15 +2,18 @@
 // See LICENSE.txt for license information.
 
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {type StyleProp, StyleSheet, type ViewStyle, DeviceEventEmitter, type FlatList, type GestureResponderEvent} from 'react-native';
+import {type StyleProp, StyleSheet, type ViewStyle, DeviceEventEmitter, type FlatList, type GestureResponderEvent, TouchableOpacity} from 'react-native';
 import {type Edge, SafeAreaView} from 'react-native-safe-area-context';
 
 import {markChannelAsRead, unsetActiveChannelOnServer} from '@actions/remote/channel';
 import {fetchPosts, fetchPostsBefore} from '@actions/remote/post';
-import {PER_PAGE_DEFAULT} from '@client/rest/constants';
+import FormattedText from '@components/formatted_text';
+import Loading from '@components/loading';
 import PostList from '@components/post_list';
+import {POST_LIST_LOADING_DELAY} from '@components/post_list/config';
 import {Events, Screens} from '@constants';
 import {useServerUrl} from '@context/server';
+import {useTheme} from '@context/theme';
 import {useAppState, useIsTablet} from '@hooks/device';
 import useDidMount from '@hooks/did_mount';
 import useDidUpdate from '@hooks/did_update';
@@ -40,10 +43,6 @@ const styles = StyleSheet.create({
     containerStyle: {paddingTop: 12},
 });
 
-// Track last fetch time per channel to avoid redundant remote fetches
-const lastFetchTimeMap = new Map<string, number>();
-const FETCH_THROTTLE_MS = 30_000; // 30 seconds
-
 const ChannelPostList = ({
     channelId, contentContainerStyle, isCRTEnabled,
     lastViewedAt, posts, shouldShowJoinLeaveMessages,
@@ -52,9 +51,11 @@ const ChannelPostList = ({
     const appState = useAppState();
     const isTablet = useIsTablet();
     const serverUrl = useServerUrl();
+    const theme = useTheme();
     const canLoadPostsBefore = useRef(true);
     const canLoadPost = useRef(true);
     const [fetchingPosts, setFetchingPosts] = useState(EphemeralStore.isLoadingMessagesForChannel(serverUrl, channelId));
+    const [emptyLoad, setEmptyLoad] = useState<'pending' | 'ready' | 'error'>('pending');
     const oldPostsCount = useRef<number>(posts.length);
 
     const onEndReached = useDebounce(useCallback(async () => {
@@ -72,6 +73,17 @@ const ChannelPostList = ({
         setFetchingPosts(EphemeralStore.isLoadingMessagesForChannel(serverUrl, channelId));
     }, [serverUrl, channelId]);
 
+    const loadEmptyPosts = useCallback(async () => {
+        canLoadPost.current = false;
+        setEmptyLoad('pending');
+        try {
+            const result = await fetchPosts(serverUrl, channelId);
+            setEmptyLoad(result?.error ? 'error' : 'ready');
+        } catch {
+            setEmptyLoad('error');
+        }
+    }, [serverUrl, channelId]);
+
     useEffect(() => {
         const listener = DeviceEventEmitter.addListener(Events.LOADING_CHANNEL_POSTS, ({serverUrl: eventServerUrl, channelId: eventChannelId, value}) => {
             if (eventServerUrl === serverUrl && eventChannelId === channelId) {
@@ -83,21 +95,11 @@ const ChannelPostList = ({
     }, [serverUrl, channelId]);
 
     useEffect(() => {
-        // If we have too few posts so the onEndReached may have been called while fetching
-        // we call fetchPosts to make sure we have at least the latest page of posts
-        if (!fetchingPosts && canLoadPost.current && posts.length < PER_PAGE_DEFAULT) {
-            const cacheKey = `${serverUrl}:${channelId}`;
-            const lastFetch = lastFetchTimeMap.get(cacheKey) || 0;
-            const now = Date.now();
-
-            // Skip remote fetch if we fetched recently and already have local posts
-            if (posts.length > 0 && (now - lastFetch) < FETCH_THROTTLE_MS) {
-                canLoadPost.current = false;
-            } else {
-                canLoadPost.current = false;
-                lastFetchTimeMap.set(cacheKey, now);
-                fetchPosts(serverUrl, channelId);
-            }
+        // Channel entry already refreshes new messages. Only bootstrap an empty
+        // local list; older cached history is paged by onEndReached instead of
+        // downloading the newest page again on every short-channel visit.
+        if (!fetchingPosts && canLoadPost.current && !posts.length) {
+            loadEmptyPosts();
         }
 
         // We only want to run this when the number of posts changes or we stop fetching posts
@@ -126,14 +128,39 @@ const ChannelPostList = ({
         };
     });
 
-    const intro = (<Intro channelId={channelId}/>);
+    let footer;
+    if (posts.length || emptyLoad === 'ready') {
+        footer = <Intro channelId={channelId}/>;
+    } else if (emptyLoad === 'error') {
+        footer = (
+            <TouchableOpacity
+                testID='channel.posts.retry'
+                accessibilityRole='button'
+                onPress={loadEmptyPosts}
+            >
+                <FormattedText
+                    id='mobile.post_list.retry'
+                    defaultMessage='Could not load messages. Tap to retry.'
+                    style={{color: theme.linkColor, padding: 16, textAlign: 'center'}}
+                />
+            </TouchableOpacity>
+        );
+    } else {
+        footer = (
+            <Loading
+                testID='channel.posts.loading'
+                themeColor='centerChannelColor'
+                indicatorDelay={POST_LIST_LOADING_DELAY}
+            />
+        );
+    }
 
     const postList = (
         <PostList
             channelId={channelId}
             contentContainerStyle={[contentContainerStyle, !isCRTEnabled && styles.containerStyle]}
             isCRTEnabled={isCRTEnabled}
-            footer={intro}
+            footer={footer}
             lastViewedAt={lastViewedAt}
             location={Screens.CHANNEL}
             onEndReached={onEndReached}

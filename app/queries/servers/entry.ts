@@ -4,11 +4,14 @@
 import {handleAutotranslationChanges} from '@actions/remote/entry/common';
 import {MM_TABLES} from '@constants/database';
 import DatabaseManager from '@database/manager';
+import EphemeralStore from '@store/ephemeral_store';
+import {recordCacheEvent} from '@utils/perf_diag';
 
 import {prepareCategoriesAndCategoriesChannels} from './categories';
 import {prepareAllMyChannels, prepareDeleteChannel, queryAllChannels, queryChannelsById} from './channel';
+import {getPostById} from './post';
 import {prepareMyPreferences} from './preference';
-import {resetLastFullSync} from './system';
+import {getCurrentChannelId, resetLastFullSync} from './system';
 import {prepareDeleteTeam, prepareMyTeams, queryMyTeams, queryTeamsById} from './team';
 import {prepareUsers} from './user';
 
@@ -17,7 +20,7 @@ import type {MyPreferencesRequest} from '@actions/remote/preference';
 import type {MyTeamsRequest} from '@actions/remote/team';
 import type {MyUserRequest} from '@actions/remote/user';
 import type ServerDataOperator from '@database/operator/server_data_operator';
-import type {Model} from '@nozbe/watermelondb';
+import type {Database, Model} from '@nozbe/watermelondb';
 import type ChannelModel from '@typings/database/models/servers/channel';
 
 type PrepareModelsArgs = {
@@ -50,6 +53,22 @@ const {
     MY_CHANNEL,
 } = MM_TABLES.SERVER;
 
+async function getOpenConversationChannelIds(database: Database) {
+    const ids = new Set<string>();
+    const currentChannelId = await getCurrentChannelId(database);
+    if (currentChannelId) {
+        ids.add(currentChannelId);
+    }
+    const threadId = EphemeralStore.getCurrentThreadId();
+    if (threadId) {
+        const root = await getPostById(database, threadId);
+        if (root?.channelId) {
+            ids.add(root.channelId);
+        }
+    }
+    return ids;
+}
+
 export async function prepareEntryModelsForDeletion({serverUrl, operator, teamData, chData}: PrepareModelsForDeletionArgs): Promise<Array<Promise<Model[]>>> {
     const modelPromises: Array<Promise<Model[]>> = [];
     const {database} = operator;
@@ -76,7 +95,9 @@ export async function prepareEntryModelsForDeletion({serverUrl, operator, teamDa
             return map;
         }, {});
 
-        const removeChannelIds: string[] = Object.keys(storedChannelsMap).filter((id) => !fetchedChannelIds.has(id) && !teamIdsToDelete?.has(storedChannelsMap[id]?.teamId));
+        // Never remove the conversation that is open on screen.
+        const protectedChannelIds = await getOpenConversationChannelIds(database);
+        const removeChannelIds: string[] = Object.keys(storedChannelsMap).filter((id) => !fetchedChannelIds.has(id) && !protectedChannelIds.has(id) && !teamIdsToDelete?.has(storedChannelsMap[id]?.teamId));
         let removeChannels: ChannelModel[]|undefined;
         if (removeChannelIds?.length) {
             removeChannels = await queryChannelsById(database, removeChannelIds).fetch();
@@ -200,6 +221,13 @@ export async function processEntryModelsForDeletion({
 
     const modelsToDelete = (await Promise.all(modelsToDeletePromises)).flat();
     if (modelsToDelete.length) {
+        const count = (table: string) => modelsToDelete.filter((m) => m.collection.table === table).length;
+        recordCacheEvent('entry_models_deleted', {
+            teams: count(MM_TABLES.SERVER.TEAM),
+            channels: count(MM_TABLES.SERVER.CHANNEL),
+            posts: count(POST),
+            ids: modelsToDelete.filter((m) => m.collection.table === MM_TABLES.SERVER.CHANNEL).map((m) => m.id.slice(0, 6)).join(','),
+        });
         operator.batchRecords(modelsToDelete, 'processEntryModelsForDeletion');
     }
 }

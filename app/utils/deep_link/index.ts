@@ -8,7 +8,7 @@ import {Navigation} from 'react-native-navigation';
 import urlParse from 'url-parse';
 
 import {joinIfNeededAndSwitchToChannel, makeDirectChannel} from '@actions/remote/channel';
-import {showPermalink} from '@actions/remote/permalink';
+import {openPermalinkOrThread} from '@actions/remote/permalink';
 import {magicLinkLogin} from '@actions/remote/session';
 import {fetchUsersByUsernames} from '@actions/remote/user';
 import {DeepLink, Launch, Screens} from '@constants';
@@ -122,7 +122,7 @@ export async function handleDeepLink(deepLink: DeepLinkWithData, intlShape?: Int
                 ) {
                     await dismissAllModalsAndPopToRoot();
                 }
-                showPermalink(existingServerUrl, deepLinkData.teamName, deepLinkData.postId);
+                openPermalinkOrThread(existingServerUrl, deepLinkData.teamName, deepLinkData.postId);
                 break;
             }
             case DeepLink.Playbooks: {

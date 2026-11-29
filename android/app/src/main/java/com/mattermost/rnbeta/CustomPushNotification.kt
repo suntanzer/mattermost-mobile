@@ -51,6 +51,7 @@ class CustomPushNotification(
         val notificationId = NotificationHelper.getNotificationId(initialData)
         val serverUrl = addServerUrlToBundle(initialData)
         Network.init(mContext)
+        CustomPushNotificationHelper.jsOwnsServerDatabase = mAppLifecycleFacade.isReactInitialized()
 
         GlobalScope.launch {
             try {
@@ -110,11 +111,19 @@ class CustomPushNotification(
                     if (type == CustomPushNotificationHelper.PUSH_TYPE_MESSAGE) {
                         channelId?.let {
                             val notificationBundle = mNotificationProps.asBundle()
-                            serverUrl?.let {
-                                val notificationResult = dataHelper.fetchAndStoreDataForPushNotification(notificationBundle, isReactInit)
-                                notificationResult?.let { result ->
-                                    notificationBundle.putBundle("data", result)
-                                    mNotificationProps = createProps(notificationBundle)
+                            // The helper opens the server database through Android's SQLite while
+                            // JS uses WatermelonDB's bundled SQLite. Two SQLite copies in one process
+                            // do not see each other's file locks; touching the file while JS writes
+                            // can roll back JS's journal and corrupt the database ("disk image is
+                            // malformed"). With React running, JS fetches and stores the data itself
+                            // (backgroundNotification -> fetchNotificationData).
+                            if (!isReactInit) {
+                                serverUrl?.let {
+                                    val notificationResult = dataHelper.fetchAndStoreDataForPushNotification(notificationBundle, false)
+                                    notificationResult?.let { result ->
+                                        notificationBundle.putBundle("data", result)
+                                        mNotificationProps = createProps(notificationBundle)
+                                    }
                                 }
                             }
                             createSummary = NotificationHelper.addNotificationToPreferences(mContext, notificationId, notificationBundle)

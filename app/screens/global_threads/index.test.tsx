@@ -3,11 +3,13 @@
 
 import {Database} from '@nozbe/watermelondb';
 import React from 'react';
+import {Subject} from 'rxjs';
 
 import {processReceivedThreads} from '@actions/local/thread';
 import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import DatabaseManager from '@database/manager';
-import {renderWithEverything, act} from '@test/intl-test-helper';
+import * as SystemQueries from '@queries/servers/system';
+import {renderWithEverything, act, waitFor} from '@test/intl-test-helper';
 import TestHelper from '@test/test_helper';
 
 import GlobalThreads from './global_threads';
@@ -42,6 +44,26 @@ describe('GlobalThreads enhanced component', () => {
 
     afterEach(async () => {
         await DatabaseManager.destroyServerDatabase(serverUrl);
+    });
+
+    it('keeps Threads navigation mounted while tab data is pending and after it arrives', async () => {
+        const tab = new Subject<GlobalThreadsTab>();
+        const observe = jest.spyOn(SystemQueries, 'observeGlobalThreadsTab').mockReturnValue(tab);
+        try {
+            const screen = renderWithEverything(<EnhancedGlobalThreads/>, {database});
+            const header = screen.getByTestId('navigation.header.title');
+            expect(header.props.children).toBe('Threads');
+            expect(screen.queryByTestId('global-threads')).toBeNull();
+            act(() => tab.next('all'));
+            await waitFor(() => expect(screen.getByTestId('global-threads')).toBeTruthy());
+            expect(screen.getByTestId('navigation.header.title')).toBe(header);
+            act(() => tab.next('unreads'));
+            expect(screen.getByTestId('navigation.header.title')).toBe(header);
+            screen.unmount();
+        } finally {
+            observe.mockRestore();
+            tab.complete();
+        }
     });
 
     it('should correctly show hasUnreads when there are unread threads', async () => {

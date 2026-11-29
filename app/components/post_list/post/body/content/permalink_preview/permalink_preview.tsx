@@ -5,7 +5,7 @@ import {LinearGradient} from 'expo-linear-gradient';
 import React, {useMemo, useCallback, useEffect, useState} from 'react';
 import {Text, View, Pressable, type LayoutChangeEvent} from 'react-native';
 
-import {showPermalink} from '@actions/remote/permalink';
+import {openPermalinkOrThread} from '@actions/remote/permalink';
 import {fetchUsersByIds} from '@actions/remote/user';
 import EditedIndicator from '@components/edited_indicator';
 import FormattedText from '@components/formatted_text';
@@ -218,7 +218,7 @@ const PermalinkPreview = ({
         const postId = embedData.post_id;
 
         if (postId) {
-            showPermalink(serverUrl, teamName, postId);
+            openPermalinkOrThread(serverUrl, teamName, postId);
         }
     }, [embedData.team_name, embedData.post_id, serverUrl]));
 

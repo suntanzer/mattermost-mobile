@@ -44,7 +44,7 @@ export async function processChannelPostsByTeam(
 
         for (const [i, result] of chunkResults.entries()) {
             if (result.status === 'fulfilled') {
-                const {posts, order, previousPostId, authors} = result.value;
+                const {posts, order, previousPostId, authors, actionType} = result.value;
                 if (posts?.length) {
                     const channelId = channelIdsChunk[i];
                     allPosts.push(...posts);
@@ -53,7 +53,12 @@ export async function processChannelPostsByTeam(
                             serverUrl,
                             channelId,
                             posts,
-                            ActionType.POSTS.RECEIVED_IN_CHANNEL,
+
+                            // Incremental results must extend the newest cached chunk
+                            // (RECEIVED_SINCE). Storing them as RECEIVED_IN_CHANNEL creates a
+                            // detached newest chunk, which hides the cached history and, with
+                            // CRT, can leave a reply-only chunk that renders as an empty channel.
+                            actionType || ActionType.POSTS.RECEIVED_IN_CHANNEL,
                             order || [],
                             previousPostId || '',
                             authors || [],

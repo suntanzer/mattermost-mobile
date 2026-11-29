@@ -358,6 +358,42 @@ describe('actions/remote/entry/deferred', () => {
                 }),
             );
         });
+
+        describe('local deletion of channels missing from the fetched lists', () => {
+            const teamData = {
+                teams: [
+                    {id: 'team1', display_name: 'Team 1'},
+                    {id: 'team2', display_name: 'Team 2'},
+                ],
+                memberships: [
+                    {team_id: 'team1', user_id: 'user1'},
+                    {team_id: 'team2', user_id: 'user1'},
+                ],
+            } as MyTeamsRequest;
+            const chData = {
+                channels: [{id: 'channel1', team_id: 'team1', type: 'O'}],
+                memberships: [{channel_id: 'channel1', user_id: 'user1'}],
+            } as MyChannelsRequest;
+
+            const run = () => act(async () => {
+                await restDeferredAppEntryActions(serverUrl, since, currentUserId, currentUserLocale, [], defaultConfig, license, teamData, chData, defaultMeData, 'team1');
+            });
+
+            it('is skipped when another team\'s channel list could not be fetched', async () => {
+                jest.mocked(fetchMyChannelsForTeam).mockResolvedValueOnce({error: new Error('timeout')} as MyChannelsRequest);
+                await run();
+                expect(processEntryModelsForDeletion).not.toHaveBeenCalled();
+            });
+
+            it('runs when every team\'s channel list was fetched', async () => {
+                jest.mocked(fetchMyChannelsForTeam).mockResolvedValueOnce({
+                    channels: [{id: 'channel2', team_id: 'team2', type: 'O'}],
+                    memberships: [{channel_id: 'channel2', user_id: 'user1'}],
+                } as MyChannelsRequest);
+                await run();
+                expect(processEntryModelsForDeletion).toHaveBeenCalledTimes(1);
+            });
+        });
     });
 
     describe('sortTeamsByPreferences', () => {

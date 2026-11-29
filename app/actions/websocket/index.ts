@@ -40,14 +40,45 @@ import {setTeamLoading} from '@store/team_load_store';
 import {isTablet} from '@utils/helpers';
 import {logDebug, logInfo} from '@utils/log';
 
+type ReconnectResult = Awaited<ReturnType<typeof doReconnect>>;
+type ReconnectRun = {again: boolean; done: Promise<ReconnectResult>};
+const reconnectRuns = new Map<string, ReconnectRun>();
+
+// One reconnect sync per server at a time. Two syncs running together prepared
+// the same records twice and failed ("UNIQUE constraint failed: MyChannel").
+// A reconnect arriving mid-sync runs once more after it instead of in parallel.
+function runReconnect(serverUrl: string, groupLabel?: BaseRequestGroupLabel): Promise<ReconnectResult> {
+    const running = reconnectRuns.get(serverUrl);
+    if (running) {
+        running.again = true;
+        return running.done;
+    }
+    const run: ReconnectRun = {again: false, done: Promise.resolve(undefined)};
+    reconnectRuns.set(serverUrl, run);
+    run.done = (async () => {
+        let result: ReconnectResult;
+        try {
+            do {
+                run.again = false;
+                // eslint-disable-next-line no-await-in-loop
+                result = await doReconnect(serverUrl, groupLabel);
+            } while (run.again);
+        } finally {
+            reconnectRuns.delete(serverUrl);
+        }
+        return result;
+    })();
+    return run.done;
+}
+
 export async function handleFirstConnect(serverUrl: string, groupLabel?: BaseRequestGroupLabel) {
     setExtraSessionProps(serverUrl, groupLabel);
     autoUpdateTimezone(serverUrl, groupLabel);
-    return doReconnect(serverUrl, groupLabel);
+    return runReconnect(serverUrl, groupLabel);
 }
 
 export async function handleReconnect(serverUrl: string, groupLabel: BaseRequestGroupLabel = 'WebSocket Reconnect') {
-    return doReconnect(serverUrl, groupLabel);
+    return runReconnect(serverUrl, groupLabel);
 }
 
 async function doReconnect(serverUrl: string, groupLabel?: BaseRequestGroupLabel) {
@@ -70,50 +101,55 @@ async function doReconnect(serverUrl: string, groupLabel?: BaseRequestGroupLabel
     const currentChannelId = await getCurrentChannelId(database);
 
     setTeamLoading(serverUrl, true);
-    const entryData = await entry(serverUrl, currentTeamId, currentChannelId, lastFullSync, groupLabel);
-    if ('error' in entryData) {
+    try {
+        const entryData = await entry(serverUrl, currentTeamId, currentChannelId, lastFullSync, groupLabel);
+        if ('error' in entryData) {
+            return entryData.error;
+        }
+        const {models, initialTeamId, initialChannelId, prefData, teamData, chData, meData, gmConverted} = entryData;
+
+        await handleEntryAfterLoadNavigation(serverUrl, teamData.memberships || [], chData?.memberships || [], currentTeamId || '', currentChannelId || '', initialTeamId, initialChannelId, gmConverted);
+
+        const dt = Date.now();
+        if (models?.length) {
+            await operator.batchRecords(models, 'doReconnect');
+        }
+
+        logInfo('WEBSOCKET RECONNECT MODELS BATCHING TOOK', `${Date.now() - dt}ms`);
+
+        await fetchPostDataIfNeeded(serverUrl, groupLabel);
+
+        const {id: currentUserId, locale: currentUserLocale} = (await getCurrentUser(database))!;
+        const license = await getLicense(database);
+        const config = await getConfig(database);
+
+        handlePlaybookReconnect(serverUrl);
+        handleAgentsReconnect(serverUrl);
+
+        if (isSupportedServerCalls(config?.Version)) {
+            loadConfigAndCalls(serverUrl, currentUserId, groupLabel);
+        }
+
+        checkIsAgentsPluginEnabled(serverUrl);
+
+        await deferredAppEntryActions(serverUrl, lastFullSync, currentUserId, currentUserLocale, prefData.preferences, config, license, teamData, chData, meData, initialTeamId, undefined, groupLabel);
+
+        await setLastFullSync(operator, now);
+
+        openAllUnreadChannels(serverUrl, groupLabel);
+
+        dataRetentionCleanup(serverUrl);
+
+        expiredBoRPostCleanup(serverUrl);
+
+        AppsManager.refreshAppBindings(serverUrl, groupLabel);
+        return undefined;
+    } catch (error) {
+        logDebug('WebSocket reconnect sync failed', error);
+        return error;
+    } finally {
         setTeamLoading(serverUrl, false);
-        return entryData.error;
     }
-    const {models, initialTeamId, initialChannelId, prefData, teamData, chData, meData, gmConverted} = entryData;
-
-    await handleEntryAfterLoadNavigation(serverUrl, teamData.memberships || [], chData?.memberships || [], currentTeamId || '', currentChannelId || '', initialTeamId, initialChannelId, gmConverted);
-
-    const dt = Date.now();
-    if (models?.length) {
-        await operator.batchRecords(models, 'doReconnect');
-    }
-
-    logInfo('WEBSOCKET RECONNECT MODELS BATCHING TOOK', `${Date.now() - dt}ms`);
-
-    await fetchPostDataIfNeeded(serverUrl, groupLabel);
-
-    const {id: currentUserId, locale: currentUserLocale} = (await getCurrentUser(database))!;
-    const license = await getLicense(database);
-    const config = await getConfig(database);
-
-    handlePlaybookReconnect(serverUrl);
-    handleAgentsReconnect(serverUrl);
-
-    if (isSupportedServerCalls(config?.Version)) {
-        loadConfigAndCalls(serverUrl, currentUserId, groupLabel);
-    }
-
-    checkIsAgentsPluginEnabled(serverUrl);
-
-    await deferredAppEntryActions(serverUrl, lastFullSync, currentUserId, currentUserLocale, prefData.preferences, config, license, teamData, chData, meData, initialTeamId, undefined, groupLabel);
-
-    await setLastFullSync(operator, now);
-    setTeamLoading(serverUrl, false);
-
-    openAllUnreadChannels(serverUrl, groupLabel);
-
-    dataRetentionCleanup(serverUrl);
-
-    expiredBoRPostCleanup(serverUrl);
-
-    AppsManager.refreshAppBindings(serverUrl, groupLabel);
-    return undefined;
 }
 
 async function fetchPostDataIfNeeded(serverUrl: string, groupLabel?: RequestGroupLabel) {

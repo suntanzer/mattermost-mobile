@@ -7,7 +7,7 @@ import {getLocalFileInfo} from '@actions/local/file';
 import {buildFilePreviewUrl, buildFileUrl} from '@actions/remote/file';
 import {useServerUrl} from '@context/server';
 import TestHelper from '@test/test_helper';
-import {isGif, isImage, isVideo} from '@utils/file';
+import {isGif, isImage, isVideo, isVoiceMessageFile} from '@utils/file';
 import {getImageSize} from '@utils/gallery';
 
 import {useChannelBookmarkFiles, useImageAttachments} from './files';
@@ -24,6 +24,7 @@ jest.mock('@utils/file', () => ({
     isImage: jest.fn(),
     isVideo: jest.fn(),
     isAudio: jest.fn(),
+    isVoiceMessageFile: jest.fn(),
 }));
 
 jest.mock('@context/server', () => ({
@@ -63,6 +64,25 @@ describe('useImageAttachments', () => {
         expect(result.current.nonImages).toEqual([
             TestHelper.fakeFileInfo({id: '3', localPath: 'path/to/file1', uri: `${serverUrl}/files/file1`}),
         ]);
+    });
+
+    it('treats video/mp4 voice recordings as non-images with a playable uri', () => {
+        const filesInfo = [
+            TestHelper.fakeFileInfo({id: 'v1', name: 'sound.mp4', mime_type: 'video/mp4', localPath: ''}),
+        ];
+
+        jest.mocked(isImage).mockReturnValue(false);
+        jest.mocked(isVideo).mockReturnValue(true);
+        jest.mocked(isVoiceMessageFile).mockReturnValue(true);
+        jest.mocked(buildFileUrl).mockImplementation((url, id) => `${url}/file/${id}`);
+
+        const {result} = renderHook(() => useImageAttachments(filesInfo));
+
+        expect(result.current.images).toEqual([]);
+        expect(result.current.nonImages).toEqual([
+            {...filesInfo[0], uri: 'https://example.com/file/v1'},
+        ]);
+        jest.mocked(isVoiceMessageFile).mockReset();
     });
 
     it('should use preview URL for images without localPath', () => {

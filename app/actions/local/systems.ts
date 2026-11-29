@@ -20,6 +20,8 @@ import {
     getLastGlobalDataRetentionRun,
     getIsDataRetentionEnabled,
     getLastBoRPostCleanupRun,
+    parseChannelViewModes,
+    type ChannelViewMode,
 } from '@queries/servers/system';
 import PostModel from '@typings/database/models/servers/post';
 import {isExpiredBoRPost} from '@utils/bor';
@@ -29,8 +31,10 @@ import {deletePostsForChannelsWithAutotranslation} from './channel';
 import {deletePosts} from './post';
 
 import type {DataRetentionPoliciesRequest} from '@actions/remote/systems';
+import type SystemModel from '@typings/database/models/servers/system';
 
 const {SERVER: {POST}} = MM_TABLES;
+const DEFAULT_LOCAL_POST_RETENTION_DAYS = 365;
 
 export async function storeConfigAndLicense(serverUrl: string, config: ClientConfig, license: ClientLicense) {
     try {
@@ -169,7 +173,11 @@ export async function dataRetentionCleanup(serverUrl: string) {
             await updateLastDataRetentionRun(serverUrl);
         }
 
-        await database.unsafeVacuum();
+        // VACUUM rewrites the whole database file. Only pay for it (and the long
+        // exclusive rewrite it implies) when posts were actually removed.
+        if ('deleted' in result && result.deleted) {
+            await database.unsafeVacuum();
+        }
 
         return result;
     } catch (error) {
@@ -247,7 +255,7 @@ async function dataRetentionPolicyCleanup(serverUrl: string) {
 async function dataRetentionWithoutPolicyCleanup(serverUrl: string) {
     try {
         const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
-        const cutoff = getDataRetentionPolicyCutoff(14); // 14 days
+        const cutoff = getDataRetentionPolicyCutoff(DEFAULT_LOCAL_POST_RETENTION_DAYS);
 
         const postIds = await database.get<PostModel>(POST).query(
             Q.where('create_at', Q.lt(cutoff)),
@@ -278,7 +286,7 @@ export async function dataRetentionCleanPosts(serverUrl: string, postIds: string
         }
     }
 
-    return {error: undefined};
+    return {error: undefined, deleted: postIds.length};
 }
 
 // Returns cutoff time based on the policy's post_duration
@@ -304,6 +312,23 @@ export async function setLastServerVersionCheck(serverUrl: string, reset = false
         return {error: undefined};
     } catch (error) {
         logError('setLastServerVersionCheck', error);
+        return {error};
+    }
+}
+
+export async function setChannelViewMode(serverUrl: string, channelId: string, mode: ChannelViewMode) {
+    try {
+        const {database, operator} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+        const current = await database.get<SystemModel>(MM_TABLES.SERVER.SYSTEM).query(Q.where('id', SYSTEM_IDENTIFIERS.CHANNEL_VIEW_MODES)).fetch();
+        const modes = parseChannelViewModes(current[0]?.value);
+        modes[channelId] = mode;
+        await operator.handleSystem({
+            systems: [{id: SYSTEM_IDENTIFIERS.CHANNEL_VIEW_MODES, value: JSON.stringify(modes)}],
+            prepareRecordsOnly: false,
+        });
+        return {error: undefined};
+    } catch (error) {
+        logError('setChannelViewMode', error);
         return {error};
     }
 }

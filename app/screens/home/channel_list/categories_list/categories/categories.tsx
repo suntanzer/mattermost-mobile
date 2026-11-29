@@ -10,17 +10,21 @@ import ChannelItem from '@components/channel_item';
 import {ROW_HEIGHT as CHANNEL_ROW_HEIGHT} from '@components/channel_item/channel_item';
 import FormattedText from '@components/formatted_text';
 import Loading from '@components/loading';
+import useConversationWarmup from '@components/post_list/use_conversation_warmup';
 import {Events} from '@constants';
-import {CHANNEL, DRAFT, THREAD} from '@constants/screens';
+import {CHANNEL, DRAFT, HOME, THREAD} from '@constants/screens';
 import {HOME_PADDING} from '@constants/view';
 import {useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
 import {useTeamSwitch} from '@hooks/team_switch';
+import {useIsScreenVisible} from '@hooks/use_screen_visibility';
 import PerformanceMetricsManager from '@managers/performance_metrics_manager';
 import {isDMorGM} from '@utils/channel';
 import {logDebug} from '@utils/log';
 import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
 import {typography} from '@utils/typography';
+
+import TopicsSection from '../topics_section';
 
 import Empty from './empty_unreads';
 import LoadCategoriesError from './error';
@@ -68,6 +72,9 @@ const Categories = ({flattenedItems, unreadChannelIds, onlyUnreads, isTablet}: P
     const listRef = useRef<FlashList<FlattenedItem>>(null);
     const serverUrl = useServerUrl();
     const switchingTeam = useTeamSwitch();
+    const visible = useIsScreenVisible(HOME);
+    const rankedChannelIds = useMemo(() => flattenedItems.flatMap((item) => (item.type === 'channel' ? [item.channelId] : [])), [flattenedItems]);
+    useConversationWarmup(CHANNEL, rankedChannelIds, visible && !switchingTeam);
     const [initialLoad, setInitialLoad] = useState(flattenedItems.length === 0);
     const [isChannelScreenActive, setChannelScreenActive] = useState(true);
     const [listHeight, setListHeight] = useState(0);
@@ -252,6 +259,7 @@ const Categories = ({flattenedItems, unreadChannelIds, onlyUnreads, isTablet}: P
                     showsHorizontalScrollIndicator={false}
                     showsVerticalScrollIndicator={false}
                     ListEmptyComponent={ListEmptyComponent}
+                    ListHeaderComponent={TopicsSection}
                     onLayout={onListLayout}
                     onViewableItemsChanged={onViewableItemsChanged}
                     viewabilityConfig={VIEWABILITY_CONFIG}

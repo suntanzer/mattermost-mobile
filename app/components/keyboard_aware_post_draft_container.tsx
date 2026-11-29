@@ -13,6 +13,7 @@ import {KeyboardAnimationProvider} from '@context/keyboard_animation';
 import {useIsTablet, useWindowDimensions} from '@hooks/device';
 import {useInputAccessoryView} from '@hooks/useInputAccessoryView';
 import {useKeyboardAwarePostDraft} from '@hooks/useKeyboardAwarePostDraft';
+import {noteListScroll} from '@utils/perf_diag';
 
 const isIOS = Platform.OS === 'ios';
 const Wrapper = isIOS ? KeyboardGestureArea : View;
@@ -102,6 +103,12 @@ export const KeyboardAwarePostDraftContainer = ({
     });
 
     const [isEmojiSearchFocused, setIsEmojiSearchFocused] = useState(false);
+
+    // Android's composer can be taller than the iOS-derived 91px estimate.
+    // Mount history only after its first real measurement, so its first visible
+    // frame already has the correct bottom space. Later resizing stays live.
+    const [hasMeasuredInput, setHasMeasuredInput] = useState(isIOS);
+    const hasMeasuredInputRef = useRef(isIOS);
 
     useEffect(() => {
         onEmojiSearchFocusChange?.(isEmojiSearchFocused);
@@ -212,6 +219,16 @@ export const KeyboardAwarePostDraftContainer = ({
         const newHeight = e.nativeEvent.layout.height;
         const roundedHeight = Math.round(newHeight);
 
+        if (roundedHeight <= 0) {
+            return;
+        }
+        if (!hasMeasuredInputRef.current) {
+            hasMeasuredInputRef.current = true;
+            setPostInputContainerHeight(roundedHeight);
+            setHasMeasuredInput(true);
+            return;
+        }
+
         // Store the latest height value
         pendingHeightRef.current = roundedHeight;
 
@@ -224,7 +241,7 @@ export const KeyboardAwarePostDraftContainer = ({
         // Schedule update for next frame to batch rapid layout changes during animations
         layoutUpdateScheduledRef.current = true;
         requestAnimationFrame(applyBatchedHeightUpdate);
-    }, [applyBatchedHeightUpdate]);
+    }, [applyBatchedHeightUpdate, setPostInputContainerHeight]);
 
     // Refs for tracking emoji picker swipe-to-dismiss gesture
     const previousTouchYRef = useRef<number | null>(null);
@@ -239,6 +256,7 @@ export const KeyboardAwarePostDraftContainer = ({
 
     // Callback to perform scroll adjustment
     const performScrollAdjustment = useCallback((targetOffset: number) => {
+        noteListScroll('emoji_adjust');
         listRef.current?.scrollToOffset({
             offset: targetOffset,
             animated: false,
@@ -334,6 +352,7 @@ export const KeyboardAwarePostDraftContainer = ({
         const activeHeight = Math.max(keyboardHeight.value, inputAccessoryViewAnimatedHeight.value);
         const targetOffset = -activeHeight;
 
+        noteListScroll('composer_scroll_to_end');
         listRef.current?.scrollToOffset({offset: targetOffset, animated: true});
     }, [listRef, keyboardHeight, inputAccessoryViewAnimatedHeight]);
 
@@ -452,6 +471,7 @@ export const KeyboardAwarePostDraftContainer = ({
                 bottomInset.value = emojiPickerHeight;
                 scrollOffset.value = emojiPickerHeight;
 
+                noteListScroll('emoji_open');
                 listRef.current?.scrollToOffset({
                     offset: targetContentOffset,
                     animated: false,
@@ -483,6 +503,7 @@ export const KeyboardAwarePostDraftContainer = ({
     // Callback to restore scroll when emoji picker closes (called from worklet)
     const restoreScrollAfterEmojiPickerClose = useCallback((previousHeight: number, currentScroll: number) => {
         if (listRef.current && previousHeight > 0) {
+            noteListScroll('emoji_restore');
             listRef.current.scrollToOffset({
                 offset: currentScroll,
                 animated: false,
@@ -605,7 +626,7 @@ export const KeyboardAwarePostDraftContainer = ({
     const content = (
         <>
             <View style={containerStyle}>
-                {renderList({
+                {hasMeasuredInput && renderList({
                     keyboardCurrentHeight,
                     listRef,
                     contentInset: bottomInset,

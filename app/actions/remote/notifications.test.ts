@@ -6,6 +6,8 @@
 import {Platform} from 'react-native';
 
 import * as PostActions from '@actions/local/post';
+import * as PostActionsRemote from '@actions/remote/post';
+import {ActionType} from '@constants';
 import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import DatabaseManager from '@database/manager';
 import NetworkManager from '@managers/network_manager';
@@ -162,6 +164,20 @@ describe('notifications', () => {
         const result = await fetchNotificationData(serverUrl, {payload: {...notificationData, team_id: ''}} as NotificationWithData);
         expect(result).toBeDefined();
         expect(result.error).toBeUndefined();
+    });
+
+    it('backgroundNotification - fetches through JS on Android when the native side sent no data', async () => {
+        Platform.OS = 'android';
+        await operator.handleSystem({systems: [{id: SYSTEM_IDENTIFIERS.CURRENT_USER_ID, value: user1.id}, {id: SYSTEM_IDENTIFIERS.CURRENT_TEAM_ID, value: teamId}], prepareRecordsOnly: false});
+        const fetchPosts = jest.spyOn(PostActionsRemote, 'fetchPostsForChannel').mockResolvedValue({});
+
+        const {data, ...payloadWithoutData} = notificationData;
+        expect(data).toBeDefined();
+        const result = await backgroundNotification(serverUrl, {payload: {...payloadWithoutData, team_id: ''}} as NotificationWithData);
+
+        expect(result.error).toBeUndefined();
+        expect(fetchPosts).toHaveBeenCalledWith(serverUrl, channelId);
+        fetchPosts.mockRestore();
     });
 
     it('backgroundNotification - handle not found database', async () => {
@@ -362,6 +378,21 @@ describe('backgroundNotification boolean conversion', () => {
         expect(actions[3].disabled).toBe(false); // false -> false
         expect(actions[4].disabled).toBe(undefined);
         expect(actions[5].disabled).toBe(undefined);
+    });
+
+    it('stores Android incremental channel posts as RECEIVED_SINCE only when the membership was cached', async () => {
+        Platform.OS = 'android';
+
+        await backgroundNotification(serverUrl, freshNotificationWithBooleanPost);
+        expect(storePostsSpy.mock.calls[0][5]).toBe(ActionType.POSTS.RECEIVED_IN_CHANNEL);
+
+        await operator.handleMyChannel({
+            channels: [channel],
+            myChannels: [{id: channelId, channel_id: channelId, user_id: user1.id, roles: '', msg_count: 0, mention_count: 0, last_viewed_at: 0, last_update_at: 0} as unknown as ChannelMembership],
+            prepareRecordsOnly: false,
+        });
+        await backgroundNotification(serverUrl, freshNotificationWithBooleanPost);
+        expect(storePostsSpy.mock.calls[1][5]).toBe(ActionType.POSTS.RECEIVED_SINCE);
     });
 
     it('should NOT convert numeric booleans on Android (it wouldnt be needed)', async () => {

@@ -1,10 +1,13 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import {ActionType} from '@constants';
+import {Platform} from 'react-native';
+
+import {ActionType, Screens} from '@constants';
 import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import Preferences from '@constants/preferences';
 import DatabaseManager from '@database/manager';
+import {goToScreen} from '@screens/navigation';
 import EphemeralStore from '@store/ephemeral_store';
 import TestHelper from '@test/test_helper';
 
@@ -193,6 +196,40 @@ describe('switchToThread', () => {
 
         const {error} = await switchToThread(serverUrl, post.id, false);
         expect(error).toBeUndefined();
+        expect(goToScreen).toHaveBeenLastCalledWith(Screens.THREAD, '', {rootId: post.id}, expect.objectContaining({
+            topBar: expect.objectContaining({
+                title: expect.objectContaining({
+                    component: expect.objectContaining({
+                        passProps: expect.objectContaining({channelId, rootId: post.id}),
+                    }),
+                }),
+            }),
+        }));
+    });
+
+    it('pushes Android phone threads without a native title bar', async () => {
+        const previousOS = Platform.OS;
+        Platform.OS = 'android';
+        try {
+            EphemeralStore.theme = Preferences.THEMES.denim;
+            await operator.handleUsers({users: [user, user2], prepareRecordsOnly: false});
+            await operator.handleTeam({teams: [team], prepareRecordsOnly: false});
+            await operator.handleSystem({systems: [{id: SYSTEM_IDENTIFIERS.CURRENT_TEAM_ID, value: 'teamid2'}, {id: SYSTEM_IDENTIFIERS.CURRENT_USER_ID, value: user.id}], prepareRecordsOnly: false});
+            await operator.handleChannel({channels: [channel], prepareRecordsOnly: false});
+            const post = TestHelper.fakePost({channel_id: channelId, user_id: user2.id, id: 'postid', create_at: 1});
+            await operator.handlePosts({
+                actionType: ActionType.POSTS.RECEIVED_IN_CHANNEL,
+                order: [post.id],
+                posts: [post],
+                prepareRecordsOnly: false,
+            });
+
+            const {error} = await switchToThread(serverUrl, post.id, false);
+            expect(error).toBeUndefined();
+            expect(goToScreen).toHaveBeenLastCalledWith(Screens.THREAD, '', {rootId: post.id});
+        } finally {
+            Platform.OS = previousOS;
+        }
     });
 
     it('base case for DM', async () => {

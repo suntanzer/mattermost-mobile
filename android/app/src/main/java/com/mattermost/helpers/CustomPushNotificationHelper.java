@@ -38,6 +38,7 @@ import java.security.KeyFactory;
 import java.security.PublicKey;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Date;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Objects;
 
 import io.jsonwebtoken.IncorrectClaimException;
@@ -55,6 +56,35 @@ import static com.mattermost.helpers.database_extension.SystemKt.queryConfigSign
 import static com.mattermost.helpers.database_extension.UserKt.getLastPictureUpdate;
 
 public class CustomPushNotificationHelper {
+    // WatermelonDB's JSI adapter uses its own bundled SQLite while these helpers use
+    // Android's SQLite. Two SQLite copies in one process do not see each other's file
+    // locks, so reading the server database while JS writes can roll back JS's journal
+    // and corrupt the file. Set by CustomPushNotification while React is running.
+    public static volatile boolean jsOwnsServerDatabase = false;
+
+    // Server version and signing key, read once per server (and refreshed after the TTL)
+    // instead of opening the server database for every notification.
+    private static final long SIGNING_CONFIG_TTL_MS = 6 * 60 * 60 * 1000L;
+    private static final ConcurrentHashMap<String, Object[]> signingConfigCache = new ConcurrentHashMap<>();
+
+    private static String[] readSigningConfig(Context context, DatabaseHelper dbHelper, String serverUrl) {
+        Object[] cached = signingConfigCache.get(serverUrl);
+        if (cached != null && System.currentTimeMillis() - (Long) cached[0] < SIGNING_CONFIG_TTL_MS) {
+            return (String[]) cached[1];
+        }
+        WMDatabase db = getDatabaseForServer(dbHelper, context, serverUrl);
+        if (db == null) {
+            return null;
+        }
+        try {
+            String[] values = new String[]{queryConfigServerVersion(db), queryConfigSigningKey(db)};
+            signingConfigCache.put(serverUrl, new Object[]{System.currentTimeMillis(), values});
+            return values;
+        } finally {
+            db.close();
+        }
+    }
+
     public static final String CHANNEL_HIGH_IMPORTANCE_ID = "channel_01";
     public static final String CHANNEL_MIN_IMPORTANCE_ID = "channel_02";
     public static final String KEY_TEXT_REPLY = "CAN_REPLY";
@@ -256,14 +286,14 @@ public class CustomPushNotificationHelper {
             return false;
         }
 
-        WMDatabase db = getDatabaseForServer(dbHelper, context, serverUrl);
-        if (db == null) {
+        String[] signingConfig = readSigningConfig(context, dbHelper, serverUrl);
+        if (signingConfig == null) {
             TurboLog.Companion.i("Mattermost Notifications Signature verification", "Cannot access the server database");
             return false;
         }
 
         if (signature.equals("NO_SIGNATURE")) {
-            String version = queryConfigServerVersion(db);
+            String version = signingConfig[0];
             if (version == null) {
                 TurboLog.Companion.i("Mattermost Notifications Signature verification", "No server version");
                 return false;
@@ -332,7 +362,7 @@ public class CustomPushNotificationHelper {
             return true;
         }
 
-        String signingKey = queryConfigSigningKey(db);
+        String signingKey = signingConfig[1];
         if (signingKey == null) {
             TurboLog.Companion.i("Mattermost Notifications Signature verification", "No signing key");
             return false;
@@ -576,7 +606,9 @@ public class CustomPushNotificationHelper {
                 response = client.newCall(request).execute();
             } else {
                 DatabaseHelper dbHelper = DatabaseHelper.Companion.getInstance();
-                if (dbHelper != null) {
+                // Without the stored picture time the cached avatar is refetched; that is
+                // preferable to reading the server database while JS may be writing it.
+                if (dbHelper != null && !jsOwnsServerDatabase) {
                     WMDatabase db = getDatabaseForServer(dbHelper, context, serverUrl);
                     if (db != null) {
                         lastUpdateAt = getLastPictureUpdate(db, userId);

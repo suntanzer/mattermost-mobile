@@ -364,6 +364,15 @@ export const isAudio = (file?: FileInfo | FileModel) => {
     return SUPPORTED_AUDIO_FORMAT!.includes(mime);
 };
 
+// Voice messages: voice_<ts>.m4a from the in-app recorder, plus earlier
+// recordings that kept the recorder library's default name (sound.mp4 on
+// Android, stored by the server as video/mp4; sound.m4a on iOS).
+const VOICE_FILE_NAME = /^(voice_.+\.m4a|sound\.(mp4|m4a))$/i;
+
+export const isVoiceMessageFile = (file?: FileInfo | FileModel) => {
+    return Boolean(file?.name && VOICE_FILE_NAME.test(file.name));
+};
+
 export function getFormattedFileSize(bytes: number): string {
     const fileSizes: Array<[string, number]> = [
         ['TB', 1024 * 1024 * 1024 * 1024],

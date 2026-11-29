@@ -65,6 +65,7 @@ export const SYSTEM_IDENTIFIERS = {
     GRANULAR_DATA_RETENTION_POLICIES: 'granularDataRetentionPolicies',
     LAST_DATA_RETENTION_RUN: 'lastDataRetentionRun',
     GLOBAL_THREADS_TAB: 'globalThreadsTab',
+    CHANNEL_VIEW_MODES: 'channelViewModes',
     LAST_DISMISSED_BANNER: 'lastDismissedBanner',
     LAST_SERVER_VERSION_CHECK: 'LastServerVersionCheck',
     LICENSE: 'license',
@@ -79,6 +80,7 @@ export const SYSTEM_IDENTIFIERS = {
     PLAYBOOKS_VERSION: 'playbooks_version',
     AGENTS_VERSION: 'agents_version',
     LAST_BOR_POST_CLEANUP_RUN: 'lastBoRPostCleanupRun',
+    THREAD_REPLY_PREVIEWS: 'threadReplyPreviews',
 };
 
 export const GLOBAL_IDENTIFIERS = {

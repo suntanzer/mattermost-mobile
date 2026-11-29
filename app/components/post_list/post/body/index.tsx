@@ -23,11 +23,13 @@ import Failed from './failed';
 import Message from './message';
 import Reactions from './reactions';
 
+import type {PostTextData} from '@components/post_list/post/body/message/observables';
 import type PostModel from '@typings/database/models/servers/post';
 import type {SearchPattern} from '@typings/global/markdown';
 import type {AvailableScreens} from '@typings/screens/navigation';
 
 type BodyProps = {
+    textData?: PostTextData;
     appsEnabled: boolean;
     hasFiles: boolean;
     hasReactions: boolean;
@@ -90,6 +92,7 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => {
 });
 
 const Body = ({
+    textData,
     appsEnabled,
     hasFiles,
     hasReactions,
@@ -188,6 +191,7 @@ const Body = ({
     } else if (post.message.length || isEdited) { // isEdited is added to handle the case where the post is edited and the message is empty
         message = (
             <Message
+                textData={textData}
                 highlight={highlight}
                 isEdited={isEdited}
                 isPendingOrFailed={isPendingOrFailed}

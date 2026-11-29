@@ -29,6 +29,13 @@ export function isDMorGM(channel: Channel | ChannelModel): boolean {
 
 const DIRECT_TYPES: string[] = [General.GM_CHANNEL, General.DM_CHANNEL];
 
+// Chats synced from DingTalk live in private channels named dt-…; they are
+// plain conversations: always the chat view, no thread cards, titles or topics.
+export const DINGTALK_CHANNEL_PREFIX = 'dt-';
+export function isDingTalkChannelName(name?: string): boolean {
+    return Boolean(name?.startsWith(DINGTALK_CHANNEL_PREFIX));
+}
+
 export function isTypeDMorGM(channelType: ChannelType | undefined): boolean {
     return Boolean(channelType && DIRECT_TYPES.includes(channelType));
 }

@@ -7,7 +7,7 @@ import {addChannelToDefaultCategory, storeCategories} from '@actions/local/categ
 import {storeMyChannelsForTeam} from '@actions/local/channel';
 import {storePostsForChannel} from '@actions/local/post';
 import {fetchDirectChannelsInfo, fetchMyChannel, switchToChannelById} from '@actions/remote/channel';
-import {fetchPostsForChannel, fetchPostThread} from '@actions/remote/post';
+import {fetchPostsForChannel, fetchThreadUpdates} from '@actions/remote/post';
 import {forceLogoutIfNecessary} from '@actions/remote/session';
 import {fetchMyTeam} from '@actions/remote/team';
 import {fetchAndSwitchToThread} from '@actions/remote/thread';
@@ -86,7 +86,7 @@ export const fetchNotificationData = async (serverUrl: string, notification: Not
             const isCRTEnabled = await getIsCRTEnabled(database);
             const isThreadNotification = isCRTEnabled && Boolean(notification.payload?.root_id);
             if (isThreadNotification) {
-                fetchPostThread(serverUrl, notification.payload!.root_id!);
+                fetchThreadUpdates(serverUrl, notification.payload!.root_id!, {priority: 'low'});
             } else {
                 fetchPostsForChannel(serverUrl, channelId);
             }
@@ -118,6 +118,10 @@ export const backgroundNotification = async (serverUrl: string, notification: No
             const models: Model[] = [];
 
             if (posts) {
+                // Android's native fetch (helpers/push_notification/Post.kt) requests
+                // `?since=<MyChannel.last_fetched_at>` whenever the channel membership is
+                // already stored, and only falls back to the first page when it is not.
+                const hadChannelMember = Boolean(await getMyChannel(database, channelId));
                 const postsData = processPostsFetched(posts);
 
                 // We need to convert the following properties from 1/0 to true/false, because
@@ -151,7 +155,15 @@ export const backgroundNotification = async (serverUrl: string, notification: No
                 }
 
                 const isThreadNotification = isCRTEnabled && Boolean(notification.payload.root_id);
-                const actionType = isThreadNotification ? ActionType.POSTS.RECEIVED_IN_THREAD : ActionType.POSTS.RECEIVED_IN_CHANNEL;
+
+                // Incremental channel results must extend the newest cached chunk; storing
+                // them as RECEIVED_IN_CHANNEL detaches them and hides the cached history.
+                let actionType: string = ActionType.POSTS.RECEIVED_IN_CHANNEL;
+                if (isThreadNotification) {
+                    actionType = ActionType.POSTS.RECEIVED_IN_THREAD;
+                } else if (Platform.OS === 'android' && hadChannelMember) {
+                    actionType = ActionType.POSTS.RECEIVED_SINCE;
+                }
 
                 if (team || myTeam) {
                     const teamPromises = prepareMyTeams(operator, team ? [team] : [], myTeam ? [myTeam] : []);
@@ -206,6 +218,13 @@ export const backgroundNotification = async (serverUrl: string, notification: No
                 await operator.batchRecords(models, 'backgroundNotification');
             }
             return {models};
+        }
+
+        if (Platform.OS === 'android') {
+            // While React is running the native side no longer touches the database
+            // (two SQLite copies in one process can corrupt it), so it sends no data.
+            // Fetch through the regular JS sync path instead.
+            await fetchNotificationData(serverUrl, notification, true);
         }
         return {models: []};
     } catch (error) {

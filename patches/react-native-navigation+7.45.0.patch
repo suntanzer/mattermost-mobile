@@ -662,3 +662,170 @@ index f0923ed..b96ad42 100644
    /**
     * Control whether this Overlay should handle Keyboard events.
     * Set this to true if your Overlay contains a TextInput.
+diff --git a/node_modules/react-native-navigation/lib/android/app/src/main/java/com/reactnativenavigation/options/StackAnimationOptions.kt b/node_modules/react-native-navigation/lib/android/app/src/main/java/com/reactnativenavigation/options/StackAnimationOptions.kt
+--- a/node_modules/react-native-navigation/lib/android/app/src/main/java/com/reactnativenavigation/options/StackAnimationOptions.kt
++++ b/node_modules/react-native-navigation/lib/android/app/src/main/java/com/reactnativenavigation/options/StackAnimationOptions.kt
+@@ -10,6 +10,7 @@
+
+     @JvmField var enabled: Bool = NullBool()
+     @JvmField var waitForRender: Bool = NullBool()
++    var androidContentReadyId: String? = null
+     @JvmField var content = ViewAnimationOptions()
+     @JvmField var bottomTabs = ViewAnimationOptions()
+     @JvmField var topBar = ViewAnimationOptions()
+@@ -28,6 +29,7 @@
+         elementTransitions.mergeWith(other.elementTransitions)
+         if (other.enabled.hasValue()) enabled = other.enabled
+         if (other.waitForRender.hasValue()) waitForRender = other.waitForRender
++        other.androidContentReadyId?.let { androidContentReadyId = it }
+     }
+
+     fun mergeWithDefault(defaultOptions: StackAnimationOptions) {
+@@ -38,6 +40,7 @@
+         elementTransitions.mergeWithDefault(defaultOptions.elementTransitions)
+         if (!enabled.hasValue()) enabled = defaultOptions.enabled
+         if (!waitForRender.hasValue()) waitForRender = defaultOptions.waitForRender
++        if (androidContentReadyId == null) androidContentReadyId = defaultOptions.androidContentReadyId
+     }
+
+     fun hasEnterValue(): Boolean {
+@@ -55,6 +58,7 @@
+         topBar = ViewAnimationOptions(json.optJSONObject("topBar"))
+         enabled = BoolParser.parseFirst(json, "enabled", "enable")
+         waitForRender = BoolParser.parse(json, "waitForRender")
++        androidContentReadyId = json.optString("androidContentReadyId").takeIf { it.isNotBlank() && !json.isNull("androidContentReadyId") }
+         sharedElements = SharedElements.parse(json)
+         elementTransitions = ElementTransitions.parse(json)
+     }
+diff --git a/node_modules/react-native-navigation/lib/android/app/src/main/java/com/reactnativenavigation/views/stack/StackLayout.java b/node_modules/react-native-navigation/lib/android/app/src/main/java/com/reactnativenavigation/views/stack/StackLayout.java
+--- a/node_modules/react-native-navigation/lib/android/app/src/main/java/com/reactnativenavigation/views/stack/StackLayout.java
++++ b/node_modules/react-native-navigation/lib/android/app/src/main/java/com/reactnativenavigation/views/stack/StackLayout.java
+@@ -2,6 +2,7 @@
+
+ import android.annotation.SuppressLint;
+ import android.content.Context;
++import android.view.MotionEvent;
+ import android.view.View;
+
+ import com.reactnativenavigation.utils.UiUtils;
+@@ -17,6 +18,7 @@
+ @SuppressLint("ViewConstructor")
+ public class StackLayout extends CoordinatorLayout implements Component {
+     private String stackId;
++    private int contentTransitions;
+
+     public StackLayout(Context context, TopBarController topBarController, String stackId) {
+         super(context);
+@@ -31,6 +33,19 @@
+         addView(topBar, lp);
+     }
+
++    public void beginContentTransition() {
++        contentTransitions++;
++    }
++
++    public void endContentTransition() {
++        contentTransitions--;
++    }
++
++    @Override
++    public boolean dispatchTouchEvent(MotionEvent event) {
++        return contentTransitions > 0 || super.dispatchTouchEvent(event);
++    }
++
+     public String getStackId() {
+         return stackId;
+     }
+diff --git a/node_modules/react-native-navigation/lib/android/app/src/main/java/com/reactnativenavigation/viewcontrollers/stack/StackAnimator.kt b/node_modules/react-native-navigation/lib/android/app/src/main/java/com/reactnativenavigation/viewcontrollers/stack/StackAnimator.kt
+--- a/node_modules/react-native-navigation/lib/android/app/src/main/java/com/reactnativenavigation/viewcontrollers/stack/StackAnimator.kt
++++ b/node_modules/react-native-navigation/lib/android/app/src/main/java/com/reactnativenavigation/viewcontrollers/stack/StackAnimator.kt
+@@ -3,10 +3,15 @@
+ import android.animation.Animator
+ import android.animation.AnimatorListenerAdapter
+ import android.animation.AnimatorSet
++import android.animation.ValueAnimator
+ import android.content.Context
++import android.os.Handler
++import android.os.Looper
++import android.view.ViewTreeObserver
+ import androidx.annotation.RestrictTo
+ import androidx.annotation.VisibleForTesting
+ import androidx.core.animation.doOnEnd
++import com.facebook.react.uimanager.util.ReactFindViewUtil
+ import com.reactnativenavigation.options.FadeAnimation
+ import com.reactnativenavigation.options.Options
+ import com.reactnativenavigation.options.StackAnimationOptions
+@@ -16,6 +21,7 @@
+ import com.reactnativenavigation.viewcontrollers.common.BaseAnimator
+ import com.reactnativenavigation.viewcontrollers.viewcontroller.ViewController
+ import com.reactnativenavigation.views.element.TransitionAnimatorCreator
++import com.reactnativenavigation.views.stack.StackLayout
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.GlobalScope
+ import kotlinx.coroutines.launch
+@@ -25,6 +31,10 @@
+         context: Context,
+         private val transitionAnimatorCreator: TransitionAnimatorCreator = TransitionAnimatorCreator()
+ ) : BaseAnimator(context) {
++    private companion object {
++        const val CONTENT_LAYOUT_TIMEOUT_MS = 300L
++    }
++
+     @VisibleForTesting
+     val runningPushAnimations: MutableMap<ViewController<*>, AnimatorSet> = HashMap()
+
+@@ -240,7 +250,11 @@
+             additionalAnimations: List<Animator>
+     ) {
+         val push = resolvedOptions.animations.push
+-        if (push.waitForRender.isTrue) {
++        val contentReadyId = push.androidContentReadyId
++        val stack = appearing.view.parent as? StackLayout
++        if (contentReadyId != null && stack != null) {
++            pushWhenContentIsLaidOut(appearing, stack, contentReadyId, set)
++        } else if (push.waitForRender.isTrue) {
+             appearing.view.alpha = 0f
+             appearing.addOnAppearedListener {
+                 appearing.view.alpha = 1f
+@@ -249,6 +263,41 @@
+         } else {
+             animatePushWithoutElementTransitions(set, push, appearing, disappearing, additionalAnimations)
+         }
++    }
++
++    private fun pushWhenContentIsLaidOut(
++            appearing: ViewController<*>,
++            stack: StackLayout,
++            contentReadyId: String,
++            set: AnimatorSet
++    ) {
++        val view = appearing.view
++        val observer = view.viewTreeObserver
++        val handler = Handler(Looper.getMainLooper())
++        val reveal = Runnable { set.end() }
++        val beforeDraw = ViewTreeObserver.OnPreDrawListener {
++            val content = ReactFindViewUtil.findView(view, contentReadyId)
++            if (content != null && content.isLaidOut && content.width > 0 && content.height > 0) {
++                reveal.run()
++            }
++            true
++        }
++
++        // Start a real animator so back, a replacement push and stack teardown
++        // retain the same cancellation path as every other push.
++        set.playTogether(ValueAnimator.ofInt(0, 1).setDuration(CONTENT_LAYOUT_TIMEOUT_MS))
++        set.doOnEnd {
++            handler.removeCallbacks(reveal)
++            if (observer.isAlive) observer.removeOnPreDrawListener(beforeDraw)
++            view.alpha = 1f
++            stack.endContentTransition()
++        }
++
++        stack.beginContentTransition()
++        view.alpha = 0f
++        observer.addOnPreDrawListener(beforeDraw)
++        handler.postDelayed(reveal, CONTENT_LAYOUT_TIMEOUT_MS)
++        set.start()
+     }
+
+     private fun animatePushWithoutElementTransitions(

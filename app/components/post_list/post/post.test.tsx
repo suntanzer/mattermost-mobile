@@ -4,12 +4,14 @@
 import React, {type ComponentProps} from 'react';
 
 import UnrevealedBurnOnReadPost from '@components/post_list/post/burn_on_read/unrevealed';
+import {CHANNEL_CONTENT_READY_NATIVE_ID} from '@constants/navigation';
 import {PostTypes} from '@constants/post';
 import NetworkManager from '@managers/network_manager';
 import PerformanceMetricsManager from '@managers/performance_metrics_manager';
 import {getPostById} from '@queries/servers/post';
 import {renderWithEverything, waitFor} from '@test/intl-test-helper';
 import TestHelper from '@test/test_helper';
+import * as perfDiag from '@utils/perf_diag';
 
 import Body from './body';
 import Post from './post';
@@ -83,6 +85,28 @@ describe('performance metrics', () => {
             expect(PerformanceMetricsManager.finishLoad).toHaveBeenCalledWith('THREAD', serverUrl);
             expect(PerformanceMetricsManager.endMetric).toHaveBeenCalledWith('mobile_channel_switch', serverUrl);
         });
+    });
+
+    it('ends the conversation-open diagnostics only on the content-ready row layout', async () => {
+        const markContent = jest.spyOn(perfDiag, 'markConversationContent');
+        const layout = {nativeEvent: {layout: {x: 0, y: 0, width: 320, height: 48}}};
+
+        const plain = renderWithEverything(<Post {...{...getBaseProps(), testID: 'row'}}/>, {database, serverUrl});
+        plain.getByTestId('row').props.onLayout(layout);
+        expect(markContent).not.toHaveBeenCalled();
+        plain.unmount();
+
+        const channelProps = {...getBaseProps(), nativeID: CHANNEL_CONTENT_READY_NATIVE_ID, testID: 'row'};
+        const channel = renderWithEverything(<Post {...channelProps}/>, {database, serverUrl});
+        channel.getByTestId('row').props.onLayout(layout);
+        expect(markContent).toHaveBeenCalledWith('channel', post.channelId);
+        channel.unmount();
+
+        const threadProps = {...channelProps, location: 'Thread' as const, rootId: 'root-id'};
+        const thread = renderWithEverything(<Post {...threadProps}/>, {database, serverUrl});
+        thread.getByTestId('row').props.onLayout(layout);
+        expect(markContent).toHaveBeenLastCalledWith('thread', 'root-id');
+        markContent.mockRestore();
     });
 
     it('should render unrevealed post correctly', async () => {

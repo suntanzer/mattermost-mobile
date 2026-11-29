@@ -2,25 +2,30 @@
 // See LICENSE.txt for license information.
 
 import {markTeamThreadsAsRead, markThreadAsViewed, processReceivedThreads, switchToThread, updateTeamThreadsSync, updateThread} from '@actions/local/thread';
-import {fetchPostThread} from '@actions/remote/post';
+import {fetchThreadUpdates} from '@actions/remote/post';
+import {fetchUsersByIds} from '@actions/remote/user';
 import {General} from '@constants';
+import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import DatabaseManager from '@database/manager';
 import {removeDuplicatesModels} from '@helpers/database';
 import PushNotifications from '@init/push_notifications';
 import AppsManager from '@managers/apps_manager';
 import NetworkManager from '@managers/network_manager';
 import {getPostById} from '@queries/servers/post';
-import {getConfigValue, getCurrentChannelId, getCurrentTeamId} from '@queries/servers/system';
+import {getConfigValue, getCurrentChannelId, getCurrentTeamId, getThreadReplyPreviews, type ThreadReplyPreviewMap} from '@queries/servers/system';
 import {getIsCRTEnabled, getThreadById, getTeamThreadsSyncData} from '@queries/servers/thread';
 import {getCurrentUser} from '@queries/servers/user';
 import {getFullErrorMessage} from '@utils/errors';
 import {logDebug, logError} from '@utils/log';
+import {beginConversationOpen, noteConversationOpen, perfDiagNow, recordCacheEvent} from '@utils/perf_diag';
 import {showThreadFollowingSnackbar} from '@utils/snack_bar';
 import {getThreadsListEdges} from '@utils/thread';
+import {setThreadStatus} from '@utils/thread_status';
 
 import {forceLogoutIfNecessary} from './session';
 
 import type {Client} from '@client/rest';
+import type {Database} from '@nozbe/watermelondb';
 import type Model from '@nozbe/watermelondb/Model';
 
 type FetchThreadsOptions = {
@@ -39,14 +44,94 @@ enum Direction {
     Down,
 }
 
+const threadEntryRefreshes = new WeakMap<Database, Map<string, ReturnType<typeof fetchThreadUpdates>>>();
+
+function refreshThreadOnEntry(database: Database, serverUrl: string, rootId: string) {
+    let pending = threadEntryRefreshes.get(database);
+    if (!pending) {
+        pending = new Map();
+        threadEntryRefreshes.set(database, pending);
+    }
+    const requests = pending;
+
+    // Only replies newer than the newest stored one are fetched; an up to date
+    // thread costs one small request and no database write.
+    const refresh = requests.get(rootId) ?? fetchThreadUpdates(serverUrl, rootId).finally(() => {
+        requests.delete(rootId);
+    });
+    requests.set(rootId, refresh);
+    return refresh;
+}
+
+const MAX_PREVIEW_THREADS = 200;
+const MAX_STORED_PREVIEWS = 500;
+
+// The Threads list shows each thread's newest reply. The stock threads API
+// only returns root posts, so this asks the custom thread-topic plugin for the
+// newest reply of every listed thread in one request and stores the previews
+// (plus any missing authors) in a single write. Replies are not downloaded;
+// without the plugin the list falls back to locally stored replies.
+export async function syncThreadReplyPreviews(serverUrl: string, threads: Thread[], groupLabel?: RequestGroupLabel) {
+    const ids = threads.filter((t) => t.reply_count > 0).map((t) => t.id).slice(0, MAX_PREVIEW_THREADS);
+    if (!ids.length) {
+        return {previews: 0};
+    }
+    const started = perfDiagNow();
+    try {
+        const {database, operator} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+        const client = NetworkManager.getClient(serverUrl);
+        const {previews = []} = await client.getThreadPreviews(ids, groupLabel);
+
+        const stored = await getThreadReplyPreviews(database);
+        const merged: ThreadReplyPreviewMap = {...stored};
+        for (const p of previews) {
+            merged[p.thread_id] = {post_id: p.post_id, user_id: p.user_id, message: p.message, create_at: p.create_at};
+        }
+        const trimmed = Object.fromEntries(
+            Object.entries(merged).sort(([, a], [, b]) => b.create_at - a.create_at).slice(0, MAX_STORED_PREVIEWS),
+        );
+
+        const userIds = [...new Set(previews.map((p) => p.user_id))];
+        const {users = []} = await fetchUsersByIds(serverUrl, userIds, true, groupLabel);
+        const models: Model[] = [];
+        if (users.length) {
+            models.push(...await operator.handleUsers({users, prepareRecordsOnly: true}));
+        }
+        models.push(...await operator.handleSystem({
+            systems: [{id: SYSTEM_IDENTIFIERS.THREAD_REPLY_PREVIEWS, value: trimmed}],
+            prepareRecordsOnly: true,
+        }));
+        await operator.batchRecords(models, 'syncThreadReplyPreviews');
+
+        recordCacheEvent('thread_previews', {requested: ids.length, returned: previews.length, users: users.length, ms: Math.round(perfDiagNow() - started)});
+        return {previews: previews.length};
+    } catch (error) {
+        recordCacheEvent('thread_previews_failed', {requested: ids.length, ms: Math.round(perfDiagNow() - started)});
+        logDebug('error on syncThreadReplyPreviews', getFullErrorMessage(error));
+        return {error};
+    }
+}
+
 export const fetchAndSwitchToThread = async (serverUrl: string, rootId: string, isFromNotification = false, groupLabel?: RequestGroupLabel) => {
     const database = DatabaseManager.serverDatabases[serverUrl]?.database;
     if (!database) {
         return {error: `${serverUrl} database not found`};
     }
 
-    // Load thread before we open to the thread modal
-    await fetchPostThread(serverUrl, rootId, undefined, false, groupLabel);
+    beginConversationOpen('thread', rootId);
+    const cachedPost = await getPostById(database, rootId);
+    noteConversationOpen('thread', rootId, 'root', cachedPost && !cachedPost.deleteAt ? 'cached' : 'fetch');
+    const refresh = isFromNotification || groupLabel ? fetchThreadUpdates(serverUrl, rootId, {groupLabel}) : refreshThreadOnEntry(database, serverUrl, rootId);
+    if (cachedPost && !cachedPost.deleteAt) {
+        // Open the local thread immediately; database observers apply the refresh.
+        refresh.catch((error) => logDebug('Background thread refresh failed', getFullErrorMessage(error)));
+    } else {
+        // A first visit still needs the root post before navigation can render it.
+        const result = await refresh;
+        if (result.error) {
+            return {error: result.error};
+        }
+    }
 
     // Mark thread as read
     const isCRTEnabled = await getIsCRTEnabled(database);
@@ -464,15 +549,8 @@ export const syncTeamThreads = async (
             }
         }
 
-        // Background-fetch latest reply posts so the thread list can show them immediately
-        const threadsWithReplies = threads.filter((t) => t.reply_count > 0);
-        if (threadsWithReplies.length) {
-            Promise.allSettled(
-                threadsWithReplies.map((t) =>
-                    fetchPostThread(serverUrl, t.id),
-                ),
-            ).catch(() => { /* noop */ });
-        }
+        // Newest-reply previews for the thread list: one request, one write.
+        syncThreadReplyPreviews(serverUrl, threads);
 
         return {error: false, models};
     } catch (error) {
@@ -536,15 +614,8 @@ export const loadEarlierThreads = async (serverUrl: string, teamId: string, last
             }
         }
 
-        // Background-fetch latest reply posts for newly loaded threads
-        const threadsWithReplies = threads.filter((t) => t.reply_count > 0);
-        if (threadsWithReplies.length) {
-            Promise.allSettled(
-                threadsWithReplies.map((t) =>
-                    fetchPostThread(serverUrl, t.id),
-                ),
-            ).catch(() => { /* noop */ });
-        }
+        // Newest-reply previews for newly loaded threads: one request, one write.
+        syncThreadReplyPreviews(serverUrl, threads);
 
         return {models, threads};
     } catch (error) {
@@ -601,3 +672,18 @@ export const batchTeamThreadSync = async (serverUrl: string, teamId: string) => 
         logError('handlePostDeletedForChannelIfNeeded: Error', error);
     }
 };
+
+// Live bridge status for an opened thread (the WebSocket keeps it current afterwards).
+export async function fetchThreadBridgeStatus(serverUrl: string, threadId: string) {
+    try {
+        const client = NetworkManager.getClient(serverUrl);
+        const {statuses = []} = await client.getThreadBridgeStatus(threadId);
+        for (const raw of statuses as Array<Parameters<typeof setThreadStatus>[1]>) {
+            setThreadStatus(serverUrl, raw);
+        }
+        return {count: statuses.length};
+    } catch (error) {
+        logDebug('fetchThreadBridgeStatus', getFullErrorMessage(error));
+        return {error};
+    }
+}

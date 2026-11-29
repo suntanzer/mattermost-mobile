@@ -2,16 +2,17 @@
 // See LICENSE.txt for license information.
 
 import {useAgentsConfig} from '@agents/store/agents_config';
-import React, {useCallback, useEffect, useMemo} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useMemo} from 'react';
 import {useIntl} from 'react-intl';
 import {Keyboard, Platform, Text, View} from 'react-native';
 
+import {setChannelViewMode} from '@actions/local/systems';
 import {getCallsConfig} from '@calls/state';
 import {CHANNEL_ACTIONS_OPTIONS_HEIGHT} from '@components/channel_actions/channel_actions';
 import ChannelBanner from '@components/channel_banner';
 import CompassIcon from '@components/compass_icon';
 import CustomStatusEmoji from '@components/custom_status/custom_status_emoji';
-import NavigationHeader from '@components/navigation_header';
+import NavigationHeader, {type NavigationHeaderProps} from '@components/navigation_header';
 import {ITEM_HEIGHT} from '@components/option_item';
 import OtherMentionsBadge from '@components/other_mentions_badge';
 import RoundedHeaderContext from '@components/rounded_header_context';
@@ -35,11 +36,14 @@ import ChannelHeaderBookmarks from './bookmarks';
 import QuickActions, {MARGIN, SEPARATOR_HEIGHT} from './quick_actions';
 
 import type {HeaderRightButton} from '@components/navigation_header/header';
+import type {ChannelViewMode} from '@queries/servers/system';
 import type {AvailableScreens} from '@typings/screens/navigation';
 
 type ChannelProps = {
     canAddBookmarks: boolean;
     channelId: string;
+    onReady?: (channelId: string) => void;
+    onNavigationHeaderChange?: (channelId: string, props: NavigationHeaderProps) => void;
     channelType: ChannelType;
     currentUserId: string;
     customStatus?: UserCustomStatus;
@@ -62,6 +66,8 @@ type ChannelProps = {
     isPlaybooksEnabled: boolean;
     activeRunId?: string;
     isChannelAutotranslated: boolean;
+    viewMode?: ChannelViewMode;
+    isDingTalk?: boolean;
 
     // searchTerm: string;
 };
@@ -94,6 +100,8 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
 const ChannelHeader = ({
     canAddBookmarks,
     channelId,
+    onReady,
+    onNavigationHeaderChange,
     channelType,
     componentId,
     currentUserId,
@@ -116,6 +124,8 @@ const ChannelHeader = ({
     isPlaybooksEnabled,
     activeRunId,
     isChannelAutotranslated,
+    viewMode = 'cards',
+    isDingTalk = false,
 }: ChannelProps) => {
     const intl = useIntl();
     const isTablet = useIsTablet();
@@ -123,6 +133,10 @@ const ChannelHeader = ({
     const styles = getStyleSheet(theme);
     const defaultHeight = useDefaultHeaderHeight();
     const serverUrl = useServerUrl();
+
+    useLayoutEffect(() => {
+        onReady?.(channelId);
+    }, [channelId, onReady]);
 
     const callsConfig = getCallsConfig(serverUrl);
     const {pluginEnabled: agentsEnabled} = useAgentsConfig(serverUrl);
@@ -140,12 +154,12 @@ const ChannelHeader = ({
     }), [defaultHeight]);
 
     const leftComponent = useMemo(() => {
-        if (isTablet || !channelId || !teamId) {
+        if (isTablet || !channelId) {
             return undefined;
         }
 
         return (<OtherMentionsBadge channelId={channelId}/>);
-    }, [isTablet, channelId, teamId]);
+    }, [isTablet, channelId]);
 
     const onBackPress = useCallback(() => {
         Keyboard.dismiss();
@@ -264,6 +278,15 @@ const ChannelHeader = ({
         //         }
         //     },
         // },
+        // Thread cards ⇄ message list for this channel (DingTalk chats are always the chat view).
+        if (!isDingTalk) {
+            buttons.push({
+                iconName: viewMode === 'cards' ? 'message-text-outline' : 'forum-outline',
+                onPress: () => setChannelViewMode(serverUrl, channelId, viewMode === 'cards' ? 'messages' : 'cards'),
+                buttonType: 'opacity',
+                testID: 'channel_header.view_mode.button',
+            });
+        }
         buttons.push({
             iconName: Platform.select({android: 'dots-vertical', default: 'dots-horizontal'}),
             onPress: onChannelQuickAction,
@@ -272,14 +295,14 @@ const ChannelHeader = ({
         });
 
         return buttons;
-    }, [isPlaybooksEnabled, playbooksActiveRuns, isDMorGM, onChannelQuickAction, openPlaybooksRuns]);
+    }, [isPlaybooksEnabled, playbooksActiveRuns, isDMorGM, onChannelQuickAction, openPlaybooksRuns, viewMode, isDingTalk, serverUrl, channelId]);
 
     let title = displayName;
     if (isOwnDirectMessage) {
         title = intl.formatMessage({id: 'channel_header.directchannel.you', defaultMessage: '{displayName} (you)'}, {displayName});
     }
 
-    let subtitle;
+    let subtitle: string | undefined;
     if (memberCount) {
         subtitle = intl.formatMessage({id: 'channel_header.member_count', defaultMessage: '{count, plural, one {# member} other {# members}}'}, {count: memberCount});
     } else if (!customStatus || !customStatus.text || isCustomStatusExpired) {
@@ -346,20 +369,26 @@ const ChannelHeader = ({
 
     const showBookmarkBar = isBookmarksEnabled && hasBookmarks && shouldRenderBookmarks;
 
+    const navigationHeaderProps = useMemo<NavigationHeaderProps>(() => ({
+        isLargeTitle: false,
+        leftComponent,
+        onBackPress,
+        onTitlePress,
+        rightButtons,
+        showBackButton: !isTablet || !isTabletView,
+        subtitle,
+        subtitleCompanion,
+        title,
+        titleCompanion,
+    }), [leftComponent, onBackPress, onTitlePress, rightButtons, isTablet, isTabletView, subtitle, subtitleCompanion, title, titleCompanion]);
+
+    useLayoutEffect(() => {
+        onNavigationHeaderChange?.(channelId, navigationHeaderProps);
+    }, [channelId, navigationHeaderProps, onNavigationHeaderChange]);
+
     return (
         <>
-            <NavigationHeader
-                isLargeTitle={false}
-                leftComponent={leftComponent}
-                onBackPress={onBackPress}
-                onTitlePress={onTitlePress}
-                rightButtons={rightButtons}
-                showBackButton={!isTablet || !isTabletView}
-                subtitle={subtitle}
-                subtitleCompanion={subtitleCompanion}
-                title={title}
-                titleCompanion={titleCompanion}
-            />
+            {!onNavigationHeaderChange && <NavigationHeader {...navigationHeaderProps}/>}
             <View style={contextStyle}>
                 <RoundedHeaderContext/>
             </View>

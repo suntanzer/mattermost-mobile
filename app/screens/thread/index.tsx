@@ -2,9 +2,11 @@
 // See LICENSE.txt for license information.
 
 import {withDatabase, withObservables} from '@nozbe/watermelondb/react';
-import {distinctUntilChanged, switchMap, of as of$} from 'rxjs';
+import {distinctUntilChanged, startWith, switchMap, of as of$} from 'rxjs';
 
 import {observeCallStateInChannel} from '@calls/observers';
+import {getWarmConversation} from '@components/post_list/conversation_warmup';
+import {Screens} from '@constants';
 import {withServerUrl} from '@context/server';
 import {observeChannel} from '@queries/servers/channel';
 import {observePost} from '@queries/servers/post';
@@ -24,7 +26,9 @@ type EnhanceProps = WithDatabaseArgs & {
 
 const enhanced = withObservables(['rootId'], ({database, serverUrl, rootId}: EnhanceProps) => {
     const rId = rootId || EphemeralStore.getCurrentThreadId();
-    const rootPost = observePost(database, rId);
+    const localRoot = observePost(database, rId);
+    const warmRoot = getWarmConversation(database, Screens.THREAD, rId)?.root;
+    const rootPost = warmRoot ? localRoot.pipe(startWith(warmRoot)) : localRoot;
 
     const channelId = rootPost.pipe(
         switchMap((r) => of$(r?.channelId || '')),
@@ -39,6 +43,11 @@ const enhanced = withObservables(['rootId'], ({database, serverUrl, rootId}: Enh
         switchMap((c) => of$(c?.type)),
     );
 
+    const channelName = channel.pipe(
+        switchMap((c) => of$(c?.displayName || '')),
+        distinctUntilChanged(),
+    );
+
     const includeChannelBanner = observeChannelBannerIncluded(database, channelType, channelId);
 
     const scheduledPostCount = observeScheduledPostCountForThread(database, rootId);
@@ -48,6 +57,7 @@ const enhanced = withObservables(['rootId'], ({database, serverUrl, rootId}: Enh
         ...observeCallStateInChannel(serverUrl, database, channelId),
         rootId: of$(rId),
         rootPost,
+        channelName,
         includeChannelBanner,
         scheduledPostCount,
     };

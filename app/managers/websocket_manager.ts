@@ -103,6 +103,7 @@ class WebsocketManagerSingleton {
         // can be detected and dropped by comparing against this.clients[serverUrl].
         const isCurrentClient = () => this.clients[serverUrl] === client;
 
+        client.setConnectingCallback(() => isCurrentClient() && this.getConnectedSubject(serverUrl).next('connecting'));
         client.setFirstConnectCallback(() => isCurrentClient() && this.onFirstConnect(serverUrl));
         client.setEventCallback((evt: WebSocketMessage) => isCurrentClient() && handleWebSocketEvent(serverUrl, evt));
 
@@ -172,6 +173,7 @@ class WebsocketManagerSingleton {
         }
         if (!client.isConnected()) {
             const hasSynced = this.firstConnectionSynced[serverUrl];
+            this.getConnectedSubject(serverUrl).next('connecting');
             client.initialize({}, !hasSynced);
             if (!hasSynced) {
                 const error = await handleFirstConnect(serverUrl, groupLabel);
@@ -181,7 +183,7 @@ class WebsocketManagerSingleton {
                 }
 
                 // Makes sure a client still exist, and therefore we haven't been logged out
-                if (this.clients[serverUrl]) {
+                if (!error && this.clients[serverUrl] === client) {
                     this.firstConnectionSynced[serverUrl] = true;
                 }
             }

@@ -10,7 +10,7 @@ import {GalleryInit} from '@context/gallery';
 import {useIsTablet} from '@hooks/device';
 import {useImageAttachments} from '@hooks/files';
 import {usePreventDoubleTap} from '@hooks/utils';
-import {isImage, isVideo} from '@utils/file';
+import {isImage, isVideo, isVoiceMessageFile} from '@utils/file';
 import {fileToGalleryItem, openGalleryAtIndex} from '@utils/gallery';
 import {getViewPortWidth} from '@utils/images';
 
@@ -90,7 +90,7 @@ const Files = ({
         setFilesForGallery(newFilesForGallery);
     }, [filesForGallery]);
 
-    const isSingleImage = useMemo(() => filesInfo.filter((f) => isImage(f) || isVideo(f)).length === 1, [filesInfo]);
+    const isSingleImage = useMemo(() => filesInfo.filter((f) => !isVoiceMessageFile(f) && (isImage(f) || isVideo(f))).length === 1, [filesInfo]);
 
     const renderItems = (items: FileInfo[], moreImagesCount = 0, includeGutter = false, isImageRow = false) => {
         let nonVisibleImagesCount: number;

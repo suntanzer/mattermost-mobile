@@ -32,7 +32,9 @@ type EnhanceProps = WithDatabaseArgs & {
 const enhanced = withObservables([], ({database, serverUrl}: EnhanceProps) => {
     const channelId = observeCurrentChannelId(database);
     const dismissedGMasDMNotice = queryPreferencesByCategoryAndName(database, Preferences.CATEGORIES.SYSTEM_NOTICE, Preferences.NOTICES.GM_AS_DM).observe();
-    const channelType = observeCurrentChannel(database).pipe(switchMap((c) => of$(c?.type)));
+    const currentChannel = observeCurrentChannel(database);
+    const channelType = currentChannel.pipe(switchMap((c) => of$(c?.type)));
+    const channelSummary = currentChannel.pipe(switchMap((c) => of$(c ? {id: c.id, displayName: c.displayName} : undefined)));
     const currentUserId = observeCurrentUserId(database);
     const hasGMasDMFeature = observeHasGMasDMFeature(database);
     const isBookmarksEnabled = observeConfigBooleanValue(database, 'FeatureFlagChannelBookmarks');
@@ -66,6 +68,7 @@ const enhanced = withObservables([], ({database, serverUrl}: EnhanceProps) => {
 
     return {
         channelId,
+        channelSummary,
         ...observeCallStateInChannel(serverUrl, database, channelId),
         isCallsEnabledInChannel: observeIsCallsEnabledInChannel(database, serverUrl, channelId),
         groupCallsAllowed,

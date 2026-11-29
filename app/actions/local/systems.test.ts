@@ -143,18 +143,45 @@ describe('dataRetention', () => {
         expect(error).toBeDefined();
     });
 
-    it('rentention off - dataRetentionCleanup', async () => {
-        const post = TestHelper.fakePost({channel_id: 'channelid1', id: 'postid', create_at: 1});
+    it('keeps downloaded posts within 365 days without a server policy', async () => {
+        const now = new Date();
+        const postAt = (id: string, daysAgo: number) => {
+            const created = new Date(now);
+            created.setDate(created.getDate() - daysAgo);
+            return TestHelper.fakePost({channel_id: 'channelid1', id, create_at: created.getTime()});
+        };
+        const posts = [postAt('cached', 364), postAt('expired', 366)];
         await operator.handlePosts({
             actionType: ActionType.POSTS.RECEIVED_IN_CHANNEL,
-            order: [post.id],
-            posts: [post],
+            order: posts.map((post) => post.id),
+            posts,
+            prepareRecordsOnly: false,
+        });
+
+        const execute = jest.spyOn(operator.database.adapter, 'unsafeExecute').mockResolvedValue(undefined);
+        const spy = jest.spyOn(Database.prototype, 'unsafeVacuum').mockImplementation(jest.fn());
+        const {error} = await dataRetentionCleanup(serverUrl);
+        expect(error).toBeUndefined();
+        expect(execute).toHaveBeenCalledTimes(1);
+        expect(execute.mock.calls[0][0]).toEqual({sqls: expect.arrayContaining([["DELETE FROM Post where id IN ('expired')", []]])});
+        expect(spy).toHaveBeenCalledTimes(1);
+        execute.mockRestore();
+        spy.mockRestore();
+    });
+
+    it('skips VACUUM when the cleanup removed nothing', async () => {
+        const recent = TestHelper.fakePost({channel_id: 'channelid1', id: 'recent', create_at: Date.now()});
+        await operator.handlePosts({
+            actionType: ActionType.POSTS.RECEIVED_IN_CHANNEL,
+            order: [recent.id],
+            posts: [recent],
             prepareRecordsOnly: false,
         });
 
         const spy = jest.spyOn(Database.prototype, 'unsafeVacuum').mockImplementation(jest.fn());
         const {error} = await dataRetentionCleanup(serverUrl);
-        expect(error).toBeDefined(); // unsafeExecute loki error
+        expect(error).toBeUndefined();
+        expect(spy).not.toHaveBeenCalled();
         spy.mockRestore();
     });
 

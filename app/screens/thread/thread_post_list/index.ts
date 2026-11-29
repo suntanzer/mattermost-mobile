@@ -3,10 +3,12 @@
 
 import {withDatabase, withObservables} from '@nozbe/watermelondb/react';
 import {of as of$} from 'rxjs';
-import {switchMap} from 'rxjs/operators';
+import {startWith, switchMap} from 'rxjs/operators';
 
+import {getWarmConversation} from '@components/post_list/conversation_warmup';
+import {observeThreadHistory} from '@components/post_list/observe_conversation_posts';
+import {Screens} from '@constants';
 import {observeMyChannel, observeChannel} from '@queries/servers/channel';
-import {queryPostsChunk, queryPostsInThread} from '@queries/servers/post';
 import {observeConfigValue} from '@queries/servers/system';
 import {observeIsCRTEnabled, observeThreadById} from '@queries/servers/thread';
 
@@ -20,21 +22,14 @@ type Props = WithDatabaseArgs & {
 };
 
 const enhanced = withObservables(['rootPost'], ({database, rootPost}: Props) => {
+    const history = observeThreadHistory(database, rootPost.id);
+    const warmPosts = getWarmConversation(database, Screens.THREAD, rootPost.id)?.posts;
     return {
         isCRTEnabled: observeIsCRTEnabled(database),
         channelLastViewedAt: observeMyChannel(database, rootPost.channelId).pipe(
             switchMap((myChannel) => of$(myChannel?.viewedAt)),
         ),
-        posts: queryPostsInThread(database, rootPost.id, true, true).observeWithColumns(['earliest', 'latest']).pipe(
-            switchMap((postsInThread) => {
-                if (!postsInThread.length) {
-                    return of$([]);
-                }
-
-                const {earliest, latest} = postsInThread[0];
-                return queryPostsChunk(database, rootPost.id, earliest, latest, true).observe();
-            }),
-        ),
+        posts: warmPosts ? history.pipe(startWith(warmPosts)) : history,
         teamId: observeChannel(database, rootPost.channelId).pipe(
             switchMap((channel) => of$(channel?.teamId)),
         ),

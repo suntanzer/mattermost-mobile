@@ -10,7 +10,7 @@ import PostDraft from '@components/post_draft';
 import ScheduledPostIndicator from '@components/scheduled_post_indicator';
 import {Screens} from '@constants';
 
-import ChannelPostList from './channel_post_list';
+import ChannelViewList from './channel_view_list';
 
 type ChannelContentProps = {
     channelId: string;
@@ -48,7 +48,7 @@ const ChannelContent = ({
                 enabled={enabled}
                 onEmojiSearchFocusChange={onEmojiSearchFocusChange}
                 renderList={({listRef, onTouchMove, onTouchEnd}) => (
-                    <ChannelPostList
+                    <ChannelViewList
                         channelId={channelId}
                         listRef={listRef}
                         onTouchMove={onTouchMove}

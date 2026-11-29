@@ -9,6 +9,7 @@ import Animated from 'react-native-reanimated';
 import {type Edge, SafeAreaView, useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {getPosts} from '@actions/local/post';
+import {switchToThread} from '@actions/local/thread';
 import {fetchChannelById, joinChannel, switchToChannelById} from '@actions/remote/channel';
 import {fetchPostById, fetchPostInfo, fetchPostsAround, fetchPostThread} from '@actions/remote/post';
 import {addCurrentUserToTeam, fetchTeamByName, removeCurrentUserFromTeam} from '@actions/remote/team';
@@ -315,11 +316,15 @@ function Permalink({
 
     useAndroidHardwareBackHandler(Screens.PERMALINK, handleClose);
 
+    // A reply shown in thread context jumps to that thread's newest message, not the channel's.
+    const threadId = isCRTEnabled ? rootId : undefined;
     const handlePress = usePreventDoubleTap(useCallback(() => {
-        if (channel) {
+        if (threadId) {
+            switchToThread(serverUrl, threadId, true);
+        } else if (channel) {
             switchToChannelById(serverUrl, channel.id, channel.teamId);
         }
-    }, [channel, serverUrl]));
+    }, [channel, serverUrl, threadId]));
 
     const handleJoin = usePreventDoubleTap(useCallback(async () => {
         setLoading(true);
@@ -391,7 +396,7 @@ function Permalink({
                 <View style={style.footer}>
                     <Button
                         size='lg'
-                        text={intl.formatMessage({id: 'mobile.search.jump', defaultMessage: 'Jump to recent messages'})}
+                        text={threadId ? intl.formatMessage({id: 'mobile.permalink.open_thread', defaultMessage: 'Open thread at latest message'}) : intl.formatMessage({id: 'mobile.search.jump', defaultMessage: 'Jump to recent messages'})}
                         theme={theme}
                         onPress={handlePress}
                         testID='permalink.jump_to_recent_messages.button'

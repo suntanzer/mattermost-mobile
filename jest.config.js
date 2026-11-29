@@ -21,7 +21,7 @@ module.exports = {
     coveragePathIgnorePatterns: ['/node_modules/', '/components/', '/screens/'],
     transformIgnorePatterns: [
         'node_modules/(?!' +
-        '(@react-native|react-native)|' +
+        '(@react-native|react-native)|@stream-io/flat-list-mvcp|' +
         'expo-*|' +
         '@sentry/react-native|' +
         'validator|' +

@@ -18,6 +18,7 @@ import {persistentNotificationsConfirmation} from '@utils/post';
 import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
 
 import PostInput from '../post_input';
+import ResolvedPostInput from '../post_input/post_input';
 import QuickActions from '../quick_actions';
 import SendAction from '../send_button';
 import Typing from '../typing';
@@ -26,9 +27,11 @@ import VoiceRecorder from '../voice_recorder';
 
 import Header from './header';
 
+import type {PostInputData} from '../post_input/observables';
 import type {AvailableScreens} from '@typings/screens/navigation';
 
 export type Props = {
+    postInputData?: PostInputData;
     testID?: string;
     channelId: string;
     channelType?: ChannelType;
@@ -115,6 +118,7 @@ const getStyleSheet = makeStyleSheetFromTheme((theme) => {
 });
 
 function DraftInput({
+    postInputData,
     testID,
     channelId,
     channelType,
@@ -208,13 +212,30 @@ function DraftInput({
 
     const sendActionDisabled = !canSend || noMentionsError;
 
+    const postInputProps = {
+        testID: postInputTestID,
+        channelId,
+        maxMessageLength,
+        rootId,
+        cursorPosition,
+        updateCursorPosition,
+        updateValue,
+        value,
+        addFiles,
+        sendMessage: handleSendMessage,
+        inputRef,
+        setIsFocused,
+    };
+
     return (
         <>
             <RewritingIndicator/>
-            <Typing
-                channelId={channelId}
-                rootId={rootId}
-            />
+            {location !== Screens.THREAD && (
+                <Typing
+                    channelId={channelId}
+                    rootId={rootId}
+                />
+            )}
             <SafeAreaView
                 edges={SAFE_AREA_VIEW_EDGES}
                 onLayout={handleLayout}
@@ -237,20 +258,14 @@ function DraftInput({
                         postPriority={postPriority}
                         postBoRConfig={postBoRConfig}
                     />
-                    <PostInput
-                        testID={postInputTestID}
-                        channelId={channelId}
-                        maxMessageLength={maxMessageLength}
-                        rootId={rootId}
-                        cursorPosition={cursorPosition}
-                        updateCursorPosition={updateCursorPosition}
-                        updateValue={updateValue}
-                        value={value}
-                        addFiles={addFiles}
-                        sendMessage={handleSendMessage}
-                        inputRef={inputRef}
-                        setIsFocused={setIsFocused}
-                    />
+                    {postInputData ? (
+                        <ResolvedPostInput
+                            {...postInputProps}
+                            {...postInputData}
+                        />
+                    ) : (
+                        <PostInput {...postInputProps}/>
+                    )}
                     <Uploads
                         currentUserId={currentUserId}
                         files={files}

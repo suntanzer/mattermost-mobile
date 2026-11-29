@@ -219,13 +219,24 @@ const MoreMessages = ({
         function onViewableItemsChanged(viewableItems: ViewToken[]) {
             pressed.current = false;
 
-            if (newMessageLineIndex <= 0 || viewableItems.length === 0 || isManualUnread || resetting.current) {
+            if (viewableItems.length === 0 || isManualUnread || resetting.current) {
+                return;
+            }
+
+            // Only the first visible frame may position at an existing unread line.
+            // A line discovered by a later background refresh must not move readers.
+            const isInitialPosition = !initialScroll.current;
+            initialScroll.current = true;
+            if (newMessageLineIndex <= 0) {
                 return;
             }
 
             const lastViewableIndex = viewableItems.filter((v) => v.isViewable)[viewableItems.length - 1]?.index || 0;
             const nextViewableIndex = lastViewableIndex + 1;
-            if (viewableItems[0].index === 0 && nextViewableIndex > newMessageLineIndex && !initialScroll.current) {
+
+            // Threads always open on the newest reply; the button still offers the unread line.
+            const autoScrollToUnread = !rootId && isInitialPosition;
+            if (viewableItems[0].index === 0 && nextViewableIndex > newMessageLineIndex && autoScrollToUnread) {
                 // Auto scroll if the first post is viewable and
                 // * the new message line is viewable OR
                 // * the new message line will be the first next viewable item
@@ -255,7 +266,7 @@ const MoreMessages = ({
     useEffect(() => {
         resetting.current = false;
         initialScroll.current = false;
-    }, [channelId]);
+    }, [channelId, rootId]);
 
     return (
         <Animated.View style={[styles.animatedContainer, animatedStyle]}>

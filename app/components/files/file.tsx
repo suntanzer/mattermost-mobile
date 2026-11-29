@@ -9,7 +9,7 @@ import TouchableWithFeedback from '@components/touchable_with_feedback';
 import {useTheme} from '@context/theme';
 import {useGalleryItem} from '@hooks/gallery';
 import EphemeralStore from '@store/ephemeral_store';
-import {isAudio, isDocument, isImage, isVideo} from '@utils/file';
+import {isAudio, isDocument, isImage, isVideo, isVoiceMessageFile} from '@utils/file';
 import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
 
 import AudioFile from './audio_file';
@@ -149,7 +149,7 @@ const File = ({
         </TouchableWithFeedback>
     );
 
-    const isVoiceFile = file.name?.startsWith('voice_') && (file.extension === 'm4a' || file.name?.endsWith('.m4a'));
+    const isVoiceFile = isVoiceMessageFile(file);
 
     let fileComponent;
     if (isRejected) {

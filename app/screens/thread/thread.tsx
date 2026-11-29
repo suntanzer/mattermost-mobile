@@ -2,7 +2,8 @@
 // See LICENSE.txt for license information.
 
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
-import {Platform, type LayoutChangeEvent, StyleSheet} from 'react-native';
+import {useIntl} from 'react-intl';
+import {Platform, type LayoutChangeEvent, StyleSheet, View} from 'react-native';
 import {KeyboardProvider} from 'react-native-keyboard-controller';
 import {type Edge, SafeAreaView} from 'react-native-safe-area-context';
 
@@ -19,7 +20,10 @@ import SecurityManager from '@managers/security_manager';
 import {popTopScreen, setButtons} from '@screens/navigation';
 import EphemeralStore from '@store/ephemeral_store';
 import NavigationStore from '@store/navigation_store';
+import {markConversationOpen} from '@utils/perf_diag';
+import {getThreadTopic} from '@utils/thread_topic';
 
+import ThreadNavigationHeader from './navigation_header';
 import ThreadContent from './thread_content';
 
 import type PostModel from '@typings/database/models/servers/post';
@@ -34,6 +38,7 @@ type ThreadProps = {
     showIncomingCalls: boolean;
     rootId: string;
     rootPost?: PostModel;
+    channelName?: string;
     scheduledPostCount: number;
 };
 
@@ -47,11 +52,13 @@ const Thread = ({
     includeChannelBanner,
     rootId,
     rootPost,
+    channelName = '',
     showJoinCallBanner,
     isInACall,
     showIncomingCalls,
     scheduledPostCount,
 }: ThreadProps) => {
+    markConversationOpen('thread', 'screen_render', rootId);
     const [containerHeight, setContainerHeight] = useState(0);
     const isVisible = useIsScreenVisible(componentId);
     const isTablet = useIsTablet();
@@ -77,6 +84,13 @@ const Thread = ({
     useEffect(() => {
         setButtons(componentId, {rightButtons: []});
     }, [componentId]);
+
+    // Android hides the native toolbar for threads and renders this bar in React.
+    const intl = useIntl();
+    const hasReactHeader = Platform.OS === 'android' && !isTablet;
+    const topic = useMemo(() => (
+        getThreadTopic(rootPost?.message || '') || intl.formatMessage({id: 'thread.header.thread', defaultMessage: 'Thread'})
+    ), [rootPost?.message, intl]);
 
     useEffect(() => {
         // when opened from notification, first screen in stack is HOME
@@ -119,7 +133,22 @@ const Thread = ({
                 onLayout={onLayout}
                 nativeID={SecurityManager.getShieldScreenId(componentId)}
             >
-                <RoundedHeaderContext/>
+                {hasReactHeader ? (
+                    <>
+                        <ThreadNavigationHeader
+                            componentId={componentId}
+                            rootId={rootId}
+                            topic={topic}
+                            channelName={channelName}
+                            channelId={rootPost?.channelId || ''}
+                        />
+                        <View>
+                            <RoundedHeaderContext/>
+                        </View>
+                    </>
+                ) : (
+                    <RoundedHeaderContext/>
+                )}
                 {Boolean(rootPost) &&
                 (Platform.OS === 'ios' ? (
                     <KeyboardProvider>

@@ -1,9 +1,11 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+import Emm from '@mattermost/react-native-emm';
 import {Alert} from 'react-native';
 import Exception from 'react-native-exception-handler';
 
+import DatabaseManager from '@database/manager';
 import {dismissAllModals, dismissAllOverlays} from '@screens/navigation';
 import testHelper from '@test/test_helper';
 import * as Sentry from '@utils/sentry';
@@ -68,5 +70,24 @@ describe('JavascriptAndNativeErrorHandler', () => {
         expect(dismissAllModals).toHaveBeenCalledTimes(1);
         await testHelper.wait(20);
         expect(dismissAllOverlays).toHaveBeenCalledTimes(1);
+    });
+
+    test('errorHandler flags a corrupt database for rebuild and closes the app', () => {
+        const markCorrupt = jest.spyOn(DatabaseManager, 'markServerDatabasesCorrupt').mockResolvedValue();
+        const exitApp = jest.fn();
+
+        // The global Emm mock does not define exitApp.
+        (Emm as unknown as {exitApp: jest.Mock}).exitApp = exitApp;
+        const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+
+        errorHandling.errorHandler(new Error('Failed to get a row for query - sqlite error 11 (database disk image is malformed)'), true);
+
+        expect(markCorrupt).toHaveBeenCalledTimes(1);
+        expect(alert.mock.calls[0][1]).toContain('The local message cache is damaged');
+        alert.mock.calls[0][2]![0].onPress!();
+        expect(exitApp).toHaveBeenCalledTimes(1);
+
+        errorHandling.errorHandler(new Error('Network request failed'), false);
+        expect(markCorrupt).toHaveBeenCalledTimes(1);
     });
 });

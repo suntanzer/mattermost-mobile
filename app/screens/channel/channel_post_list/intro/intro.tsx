@@ -1,14 +1,11 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import React, {useEffect, useMemo, useState} from 'react';
-import {ActivityIndicator, DeviceEventEmitter, Platform, StyleSheet, View} from 'react-native';
+import React, {useMemo} from 'react';
+import {Platform, StyleSheet, View} from 'react-native';
 
-import {Events, General} from '@constants';
-import {useServerUrl} from '@context/server';
+import {General} from '@constants';
 import {useTheme} from '@context/theme';
-import useDidUpdate from '@hooks/did_update';
-import EphemeralStore from '@store/ephemeral_store';
 import {isDefaultChannel} from '@utils/channel';
 
 import DirectChannel from './direct_channel';
@@ -35,8 +32,6 @@ const styles = StyleSheet.create({
 
 const Intro = ({channel, roles}: Props) => {
     const theme = useTheme();
-    const serverUrl = useServerUrl();
-    const [fetching, setFetching] = useState(EphemeralStore.isLoadingMessagesForChannel(serverUrl, channel?.id || ''));
 
     const element = useMemo(() => {
         if (!channel) {
@@ -73,30 +68,6 @@ const Intro = ({channel, roles}: Props) => {
                 );
         }
     }, [channel, roles, theme]);
-
-    useEffect(() => {
-        const listener = DeviceEventEmitter.addListener(Events.LOADING_CHANNEL_POSTS, ({serverUrl: eventServerUrl, channelId: eventChannelId, value}) => {
-            if (eventServerUrl === serverUrl && eventChannelId === channel?.id) {
-                setFetching(value);
-            }
-        });
-
-        return () => listener.remove();
-    }, [serverUrl, channel?.id]);
-
-    useDidUpdate(() => {
-        setFetching(EphemeralStore.isLoadingMessagesForChannel(serverUrl, channel?.id || ''));
-    }, [serverUrl, channel?.id]);
-
-    if (fetching) {
-        return (
-            <ActivityIndicator
-                size='small'
-                color={theme.centerChannelColor}
-                style={styles.container}
-            />
-        );
-    }
 
     return (
         <View style={styles.container}>

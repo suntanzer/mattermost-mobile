@@ -2,15 +2,16 @@
 // See LICENSE.txt for license information.
 
 import React, {useCallback, useEffect, useMemo, useRef} from 'react';
-import {ActivityIndicator, type FlatList, type GestureResponderEvent, StyleSheet, View} from 'react-native';
+import {type FlatList, type GestureResponderEvent, StyleSheet, View} from 'react-native';
 
 import {fetchPostThread} from '@actions/remote/post';
 import {markThreadAsRead} from '@actions/remote/thread';
 import {PER_PAGE_DEFAULT} from '@client/rest/constants';
+import Loading from '@components/loading';
 import PostList from '@components/post_list';
+import {POST_LIST_LOADING_DELAY} from '@components/post_list/config';
 import {Screens} from '@constants';
 import {useServerUrl} from '@context/server';
-import {useTheme} from '@context/theme';
 import {useAppState} from '@hooks/device';
 import useDidMount from '@hooks/did_mount';
 import {useFetchingThreadState} from '@hooks/fetching_thread';
@@ -46,7 +47,6 @@ const ThreadPostList = ({
 }: Props) => {
     const appState = useAppState();
     const serverUrl = useServerUrl();
-    const theme = useTheme();
     const isFetchingThread = useFetchingThreadState(rootPost.id);
 
     const canLoadMorePosts = useRef(true);
@@ -93,7 +93,13 @@ const ThreadPostList = ({
 
     let header;
     if (isFetchingThread && threadPosts.length === 1) {
-        header = <ActivityIndicator color={theme.centerChannelColor}/>;
+        header = (
+            <Loading
+                themeColor='centerChannelColor'
+                indicatorDelay={POST_LIST_LOADING_DELAY}
+                testID='thread.replies.loading'
+            />
+        );
     }
 
     const postList = (
